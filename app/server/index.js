@@ -19,6 +19,7 @@ import { execute, matchTrigger, isPureText, VERSION } from './commands.js'
 import * as uidmap from './uidmap.js'
 import * as groups from './groups.js'
 import { toWatchNotice } from './protocol/onebot11.js'
+import * as msgid from './msgid.js'
 
 const STARTED_AT = Date.now()
 const runtime = {
@@ -106,15 +107,27 @@ bridge.on('event', (ev) => {
     case 'msg-recall': {
       const isGroup = ev.chat && ev.chat.type === 'group'
       const gid = isGroup ? String(ev.chat.id) : ''
-      /* 对外形状对齐 OneBot 11 的 notice：群聊是 group_recall，私聊是 friend_recall */
-      bus.broadcast('qqnotice', {
+      /* OneBot 口径：19 位内核 msgId 直接转 Number 会丢精度（超安全整数），
+         客户端拿到错的 id 去 delete_msg/get_msg 必失败。先注册进映射表换 int32，
+         再把 notice 推给 OneBot 订阅方 —— 之前只广播给面板，OneBot 客户端
+         从来收不到 group_recall / friend_recall。 */
+      let obId = String(ev.msgId || '')
+      try {
+        obId = msgid.toOneBotId(String(ev.msgId || ''), {
+          peer: isGroup ? gid : String((ev.chat && ev.chat.id) || ''),
+          chatType: isGroup ? 2 : 1,
+          account: String(ev.__selfId || kernel.getSelfId() || '')
+        })
+      } catch { /* 注册失败退回内核 id 字符串，事件照发 */ }
+      kernel.pushNotice({
         post_type: 'notice',
         notice_type: isGroup ? 'group_recall' : 'friend_recall',
-        group_id: gid ? Number(gid) : undefined,
+        self_id: Number(ev.__selfId) || kernel.getSelfId() || 0,
+        time: Math.floor((Number(ev.at) || Date.now()) / 1000),
+        group_id: isGroup ? Number(gid) : undefined,
         user_id: undefined,
-        message_id: Number(ev.msgId) || ev.msgId,
-        raw: ev,
-        time: Math.floor((ev.at || Date.now()) / 1000)
+        operator_id: undefined,
+        message_id: obId
       })
       bus.warn('qq', `撤回 ${isGroup ? '群 ' + gid : '私聊'} 消息 ${ev.msgId}`)
       break

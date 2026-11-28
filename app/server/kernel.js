@@ -129,7 +129,22 @@ function peerOfMessage (onebotId) {
   }
   const m = msgid.metaOf(onebotId)
   if (!m || !m.peer) throw new Error(`找不到该消息所属会话（面板重启前的消息无法直接定位）`)
-  return { kid, peer: m.peer, type: m.chatType === 2 ? 'group' : 'private', account: m.account || '' }
+  const type = m.chatType === 2 ? 'group' : 'private'
+  return { kid, peer: type === 'private' ? privatePeer(m.peer) : m.peer, type, account: m.account || '' }
+}
+
+/** 私聊 peer 归一：payload 侧私聊一律要 u_ uid，数字 QQ 号先过 uidmap 反查。
+ *  发送侧登记的 meta.peer 是数字号（lab/onebot 发送回执），收到的消息登记的是
+ *  uid —— 不归一的话，「撤回自己发的私聊消息」会把数字号当 peerUid 传下去，
+ *  内核查会话落空，撤回恒报「读取聊天记录超时」。 */
+function privatePeer (x) {
+  const s = String(x == null ? '' : x).trim()
+  if (!s || /^u_/.test(s)) return s
+  try {
+    const r = uidmap.resolve(s)
+    if (r && r.ok && r.uid) return String(r.uid)
+  } catch { /* 查不到保持原样，payload 层给明确报错 */ }
+  return s
 }
 
 /** 协议布尔值：OneBot 允许 true/false/1/0，查询串传进来全是字符串。
@@ -295,11 +310,13 @@ function translate (action, params) {
       const raw = String(p.message_id ?? '')
       if (/^\d{15,}$/.test(raw)) {
         if (p.group_id || p.user_id) {
-          return { name: 'recall', args: { type: p.group_id !== undefined ? 'group' : 'private', id: String(p.group_id ?? p.user_id), msgId: raw } }
+          const type = p.group_id !== undefined ? 'group' : 'private'
+          return { name: 'recall', args: { type, id: type === 'private' ? privatePeer(p.user_id) : String(p.group_id), msgId: raw } }
         }
         const meta = store.findMsgIdMeta(raw)
         if (meta && meta.peer) {
-          return { name: 'recall', args: { type: meta.chatType === 2 ? 'group' : 'private', id: meta.peer, msgId: raw }, account: meta.account || undefined }
+          const type = meta.chatType === 2 ? 'group' : 'private'
+          return { name: 'recall', args: { type, id: type === 'private' ? privatePeer(meta.peer) : meta.peer, msgId: raw }, account: meta.account || undefined }
         }
       }
       throw new Error(`找不到该消息 ID；如查询历史消息，请同时指定群号或好友 QQ 号`)
@@ -309,11 +326,13 @@ function translate (action, params) {
       const raw = String(p.message_id ?? '')
       if (/^\d{15,}$/.test(raw)) {
         if (p.group_id || p.user_id) {
-          return { name: 'getMsg', args: { type: p.group_id !== undefined ? 'group' : 'private', id: String(p.group_id ?? p.user_id), msgId: raw } }
+          const type = p.group_id !== undefined ? 'group' : 'private'
+          return { name: 'getMsg', args: { type, id: type === 'private' ? privatePeer(p.user_id) : String(p.group_id), msgId: raw } }
         }
         const meta = store.findMsgIdMeta(raw)
         if (meta && meta.peer) {
-          return { name: 'getMsg', args: { type: meta.chatType === 2 ? 'group' : 'private', id: meta.peer, msgId: raw }, account: meta.account || undefined }
+          const type = meta.chatType === 2 ? 'group' : 'private'
+          return { name: 'getMsg', args: { type, id: type === 'private' ? privatePeer(meta.peer) : meta.peer, msgId: raw }, account: meta.account || undefined }
         }
       }
       const m = peerOfMessage(p.message_id)
