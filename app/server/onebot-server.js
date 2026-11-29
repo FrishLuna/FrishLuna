@@ -354,16 +354,23 @@ async function handleActionInner (action, params, echo) {
   }
   if (action === 'get_login_info') {
     /* 外部客户端（AstrBot 等）连上后第一个请求就是它，用来认本号。
-       面板刚重启时内存里的 uin 是空的，这里现问一次内核，别让客户端在启动瞬间全挂。 */
-    let uin = kernel.getSelfId()
+       多账号：客户端带 self_id 指名查询时必须返回那个账号的 uin —— 之前
+       无条件读全局 selfId，导致非当前账号永远拿到主号，被误判掉线。 */
+    const want = params && params.self_id
+    const targeted = want !== undefined && want !== null && String(want) !== ''
+    let uin = targeted ? kernel.getSelfIdFor(want) : kernel.getSelfId()
     let nick = 'FrishLuna'
     if (!uin) {
-      const r = await kernel.call('get_login_info', {}, 8000)
+      const r = targeted ? await kernel.callOn(want, 'get_login_info', {}, 8000)
+        : await kernel.call('get_login_info', {}, 8000)
       if (r.ok) {
         let j = null
         try { j = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { j = null }
         const u = j && (j.uin || j.user_id)
-        if (u) { kernel.setSelfId(u); uin = num(u) }
+        if (u) {
+          uin = num(u)
+          if (!targeted) kernel.setSelfId(uin)
+        }
         if (j && j.nick) nick = String(j.nick)
       }
     }
