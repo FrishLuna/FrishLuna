@@ -1903,6 +1903,8 @@
     })
   }
 
+  let streamEs = null
+  let streamRetry = 0
   async function connectStream () {
     /* EventSource 没法带授权头：先换一张 30 秒有效的一次性票据，URL 里不再放真令牌 */
     let q = 'token=' + encodeURIComponent(token())
@@ -1910,7 +1912,9 @@
       const r = await post('/api/stream/ticket', {})
       if (r && r.ok && r.ticket) q = 'ticket=' + encodeURIComponent(r.ticket)
     } catch {}
+    if (streamEs) { try { streamEs.close() } catch {} }
     const es = new EventSource('/api/stream?' + q)
+    streamEs = es
 
     es.addEventListener('log', (e) => {
       try { appendLog(JSON.parse(e.data)) } catch {}
@@ -1936,8 +1940,19 @@
         if (msgEl) { msgEl.textContent = o.ok ? '成功' : '失败'; msgEl.className = 'hint' + (o.ok ? ' ok' : ' err') }
       } catch {}
     })
+    es.onopen = () => {
+      streamRetry = 0
+      setChip('#chip-conn', 'on', '已连接')
+    }
     es.onerror = () => {
       setChip('#chip-conn', 'warn', '重连中')
+      /* 票据是一次性的：浏览器的自动重连会复用同一张已消费的票 → 401 → 彻底停连。
+         必须主动掐掉旧连接、换新票据重建；退避递增，避免服务端没起来时空转。 */
+      try { es.close() } catch {}
+      if (es !== streamEs) return
+      const wait = Math.min(1000 * Math.pow(2, Math.min(streamRetry, 5)), 30000)
+      streamRetry += 1
+      setTimeout(() => { if (es === streamEs) connectStream() }, wait)
     }
   }
 
