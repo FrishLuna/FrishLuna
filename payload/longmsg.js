@@ -174,6 +174,8 @@
     if (!ms || typeof ms.sendSsoCmdReqByContend !== 'function') {
       throw new Error('当前 QQ 版本缺少底层发包接口')
     }
+    /* 发前清掉上一条超时请求迟到落下的残留回执，否则本次会串包 */
+    try { hookTakeRsp() } catch (e) {}
     var arr = Uint8Array.from(bytes)
     return new Promise(function (resolve, reject) {
       var settled = false

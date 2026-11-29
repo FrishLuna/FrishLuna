@@ -358,7 +358,8 @@ export async function groupHonorInfo (groupId, type) {
   const out = { group_id: Number(g), current_talkative: null, talkative_list: [], performer_list: [], legend_list: [], emotion_list: [] }
   const fetchType = async (n) => {
     const res = await fetch(`https://qun.qq.com/interactive/honorlist?gc=${g}&type=${n}`, {
-      headers: { Cookie: cookie }
+      headers: { Cookie: cookie },
+      signal: AbortSignal.timeout(20000)
     })
     if (!res.ok) throw new Error(`荣誉榜请求失败：HTTP ${res.status}`)
     return honorParse(await res.text(), n)
@@ -385,7 +386,8 @@ export async function groupSignedList (groupId) {
   const res = await fetch(`https://qun.qq.com/v2/signin/trpc/GetDaySignedList?g_tk=${bkn}`, {
     method: 'POST',
     headers: { Cookie: cookie, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dayYmd: yyyymmdd(), offset: 0, limit: 100, uid: uin, groupId: g })
+    body: JSON.stringify({ dayYmd: yyyymmdd(), offset: 0, limit: 100, uid: uin, groupId: g }),
+    signal: AbortSignal.timeout(20000)
   })
   if (!res.ok) throw new Error(`打卡名单请求失败：HTTP ${res.status}`)
   const data = await res.json().catch(() => null)
