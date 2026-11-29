@@ -20,6 +20,7 @@ import * as uidmap from './uidmap.js'
 import * as groups from './groups.js'
 import { toWatchNotice } from './protocol/onebot11.js'
 import * as msgid from './msgid.js'
+import { isDuplicate } from './dedupe.js'
 
 const STARTED_AT = Date.now()
 const runtime = {
@@ -319,11 +320,13 @@ async function replyTo (ev, text) {
     bus.warn('cmd', '检测到循环回复，已自动跳过')
     return
   }
+  /* 多账号：从哪条管道收到就从哪个号回，否则两个号的入站都由当前号代发。 */
+  const account = String((ev && (ev.__selfId || ev.__pid)) || '') || undefined
   const r = await lab.run('send', {
     type: isGroup ? 'group' : 'private',
     id,
     text: String(text == null ? '' : text).slice(0, 1500)
-  })
+  }, account ? { account } : {})
   if (!r || !r.ok) bus.warn('cmd', `回复失败：${(r && r.msg) || '未知原因'}`)
 }
 
@@ -479,6 +482,9 @@ function onWatchEvent (ev) {
 }
 
 async function onInbound (ev) {
+  /* 多账号同群：两个 QQ 进程会各自上报同一条消息，命令会被触发两次。
+     只丢弃重复的那一份；日志、入站广播等其他消费者不受影响。 */
+  if (isDuplicate(ev)) return
   const cfg = load()
   const prefix = cfg.cmdPrefix || '#fl'
   const text = String(ev.text || '')

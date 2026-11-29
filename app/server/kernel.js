@@ -806,6 +806,15 @@ export function getSelfId () {
   return selfId
 }
 
+/** 指名账号的 uin：OneBot 的 self_id 路由必须按账号取，不能用全局单值。
+ *  key 可以是 uin 或 pid；查不到时退回全局（单账号场景兼容）。 */
+export function getSelfIdFor (key) {
+  if (key === undefined || key === null || key === '') return selfId
+  const a = bridge.byKey(String(key))
+  if (a && a.uin) return Number(a.uin)
+  return selfId
+}
+
 /* 重置（配置变更时） */
 export function reset () {
   msgid.reset()
