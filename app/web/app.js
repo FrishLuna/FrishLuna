@@ -1940,10 +1940,7 @@
         if (msgEl) { msgEl.textContent = o.ok ? '成功' : '失败'; msgEl.className = 'hint' + (o.ok ? ' ok' : ' err') }
       } catch {}
     })
-    es.onopen = () => {
-      streamRetry = 0
-      setChip('#chip-conn', 'on', '已连接')
-    }
+    es.onopen = () => { streamRetry = 0 }
     es.onerror = () => {
       setChip('#chip-conn', 'warn', '重连中')
       /* 票据是一次性的：浏览器的自动重连会复用同一张已消费的票 → 401 → 彻底停连。
