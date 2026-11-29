@@ -1433,7 +1433,7 @@ export async function start (opts = {}) {
     : legacyToNetwork(opts)
   applyNet(net)
   running = true
-  const listenResults = await rebuildListeners()
+  const listenResults = (await rebuildListeners()) || []
   const listenFailed = listenResults.filter((r) => !r.ok)
   reconnectClients()
   hbTimer = setInterval(() => {
@@ -1488,7 +1488,7 @@ export async function applyConfig (opts = {}) {
     : legacyToNetwork(opts)
   if (JSON.stringify(net) === JSON.stringify(currentNet())) return { ok: true, changed: false }
   applyNet(net)
-  const listenResults = await rebuildListeners()
+  const listenResults = (await rebuildListeners()) || []
   const listenFailed = listenResults.filter((r) => !r.ok)
   reconnectClients()
   if (listenFailed.length) {
