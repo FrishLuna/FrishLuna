@@ -215,6 +215,13 @@ export async function kill () {
   }
   bus.warn('qq', `结束 QQ 进程树（${pids.length} 个：${pids.join(', ')}）…`)
   for (const pid of pids) {
+    if (plat.IS_LINUX) {
+      /* Linux 没有 taskkill：直接发 SIGTERM，1 秒后没退再 SIGKILL */
+      try { process.kill(pid, 'SIGTERM') } catch {}
+      await sleep(1000)
+      if (isAlive(pid)) { try { process.kill(pid, 'SIGKILL') } catch {} }
+      continue
+    }
     await new Promise((resolve) => {
       /* 按 pid 结束，不用 /IM QQ.exe：后者会连带杀掉机器上其它 QQ 实例，
          日志里报的 pid 也会和实际被杀的对象对不上。 */
