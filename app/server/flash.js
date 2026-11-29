@@ -644,7 +644,7 @@ async function postChunks ({ bytes, rkey, sha1StateV, sliceCount, appid }) {
     pv(outer, 3, 2, true)
     pb(outer, 107, Buffer.from(inner))
     const wire = Buffer.from(outer)
-    const resp = await fetch(SLICE_UPLOAD_URL, { method: 'POST', body: wire, headers: SLICE_HEADERS })
+    const resp = await fetch(SLICE_UPLOAD_URL, { method: 'POST', body: wire, headers: SLICE_HEADERS, signal: AbortSignal.timeout(30000) })
     if (!resp.ok) {
       const detail = await safeText(resp)
       throw new Error(`sliceupload 第 ${slice} 片被拒：HTTP ${resp.status}｜回包=${detail.slice(0, 300)}｜上行长度=${wire.length}｜rkey=${String(rkey).slice(0, 32)}｜首 40 字节=${wire.subarray(0, 40).toString('hex')}`)

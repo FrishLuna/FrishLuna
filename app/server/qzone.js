@@ -158,7 +158,8 @@ async function postForm (url, form, where, cookie) {
 const postMultipart = (url, cookie, form) => fetch(url, {
   method: 'POST',
   body: form,
-  headers: { Cookie: cookie }
+  headers: { Cookie: cookie },
+  signal: AbortSignal.timeout(30000)
 })
 
 /** Qzone CGI 的三种外壳都吃：裸 JSON、`_Callback({...})`、`back({...});` */
@@ -849,7 +850,7 @@ async function loadAlbumImage (image) {
     const m = /^data:image\/(\w+)/.exec(raw)
     if (m && m[1] !== 'png') name = 'album_' + Date.now() + '.' + m[1]
   } else if (/^https?:\/\//i.test(raw)) {
-    const res = await fetch(raw)
+    const res = await fetch(raw, { signal: AbortSignal.timeout(30000) })
     if (!res.ok) throw new Error(`下载图片失败 HTTP ${res.status}`)
     bytes = Buffer.from(await res.arrayBuffer())
     const m = /\/([^/?#]+)\.(jpe?g|png|gif|webp|bmp)(?:[?#]|$)/i.exec(raw)
@@ -1033,7 +1034,8 @@ async function openUploadSession ({ checksum, cookie, bkn, req: control }) {
   const res = await fetch(`https://h5.qzone.qq.com/webapp/json/sliceUpload/FileBatchControl/${checksum}?g_tk=${bkn}`, {
     method: 'POST',
     headers: { Cookie: cookie, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ control_req: [control] })
+    body: JSON.stringify({ control_req: [control] }),
+    signal: AbortSignal.timeout(20000)
   })
   const json = await res.json().catch(() => null)
   if (!json || json.ret !== 0 || !json.data || !json.data.session) {
