@@ -320,8 +320,13 @@ async function replyTo (ev, text) {
     bus.warn('cmd', '检测到循环回复，已自动跳过')
     return
   }
-  /* 多账号：从哪条管道收到就从哪个号回，否则两个号的入站都由当前号代发。 */
-  const account = String((ev && (ev.__selfId || ev.__pid)) || '') || undefined
+  /* 多账号命令出口：
+     配置 cmdAccount（uin/pid）时，命令统一由指定号回——两个号同群时谁先上报
+     谁就回会导致「主号发的 #fl 却是从号回的」，固定出口可根治。
+     未配置则沿用「从哪条管道收到就从哪个号回」。 */
+  const cfg = load()
+  const fromEvent = String((ev && (ev.__selfId || ev.__pid)) || '')
+  const account = String(cfg.cmdAccount || fromEvent || '') || undefined
   const r = await lab.run('send', {
     type: isGroup ? 'group' : 'private',
     id,
