@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict'
 import { isDuplicate, reset } from '../app/server/dedupe.js'
 
-const ev = (text, uin = '123456', gid = '738897007', at = 1795920824000) => ({
-  text, uin, senderUid: `u_${uin}`, at,
+/* pid 模拟两个 QQ 进程：68=主号、69=Plus；__pid 是 accounts.js 打的非枚举标记 */
+const ev = (text, uin = '123456', gid = '738897007', at = 1795920824000, pid = 68) => ({
+  text, uin, senderUid: `u_${uin}`, at, __pid: pid,
   chat: { type: 'group', id: gid }
 })
 
 reset()
-assert.equal(isDuplicate(ev('#fl'), 1795920824000), false, '首条应放行')
-assert.equal(isDuplicate(ev('#fl', '123456', '738897007', 1795920824361), 1795920824361), true, '361ms 后同条应丢弃')
+assert.equal(isDuplicate(ev('#fl'), 1795920824000), false, '主号首条应放行')
+assert.equal(isDuplicate(ev('#fl', '123456', '738897007', 1795920824361), 1795920824361), true, '同账号 361ms 后同条应丢弃')
+assert.equal(isDuplicate(ev('#fl', '123456', '738897007', 1795920824400, 69), 1795920824400), false, '★另一账号同条必须放行（两号都要回）')
 assert.equal(isDuplicate(ev('#fl', '999999', '738897007', 1795920824400), 1795920824400), false, '不同发送者应放行')
 assert.equal(isDuplicate(ev('#fl', '123456', '999999', 1795920824500), 1795920824500), false, '不同群应放行')
 assert.equal(isDuplicate(ev('hello', '123456', '738897007', 1795920824600), 1795920824600), false, '不同文本应放行')
 assert.equal(isDuplicate(ev('#fl', '123456', '738897007', 1795920826600), 1795920826600), false, '超过 TTL 应放行')
+assert.equal(isDuplicate(ev('#fl', '123456', '738897007', 1795920826700, 69), 1795920826700), true, 'Plus 账号自己重复的那份仍要丢弃')
 console.log('dedupe OK')
 
 // getSelfIdFor: 指名账号必须返回该账号 uin，不是全局单值

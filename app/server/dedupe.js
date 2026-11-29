@@ -1,5 +1,6 @@
-/* 多账号同群入站去重：两个 QQ 进程会各自上报同一条群消息，
- * 文本层按「会话 + 发送者 + 文本 + 时间窗」判重，避免命令回双份。 */
+/* 多账号同群入站去重：只丢弃「同一个 QQ 进程」重复上报的同一条消息。
+ * 关键：去重键必须含来源账号（__pid / __selfId），否则两个号收到同一条
+ * 命令时，后到的那份会被误判成重复丢弃，变成「只有一个号回」。 */
 
 const TTL_MS = 2500
 const MAX = 512
@@ -11,8 +12,10 @@ function keyOf (ev) {
   const peer = String((chat && chat.id) || '')
   const who = String((ev && (ev.senderUid || ev.uin)) || '')
   const text = String((ev && ev.text) || '')
+  /* 来源账号：优先 pid（启动即稳定），其次认主后的 uin */
+  const src = String((ev && (ev.__pid || ev.__selfId)) || '')
   if (!peer || !who || !text) return ''
-  return `${group ? 'g' : 'p'}:${peer}:${who}:${text}`
+  return `${group ? 'g' : 'p'}:${src}:${peer}:${who}:${text}`
 }
 
 /** 同一条消息在 TTL 内重复出现 → 返回 true 表示应丢弃。 */
