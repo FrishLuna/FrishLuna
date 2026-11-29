@@ -16,6 +16,8 @@ export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 1
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const HEARTBEAT_MS = 30000
+const WS_MAX_FRAME = 1 << 20
+const WS_MAX_MESSAGE = 4 << 20
 /** 监听地址：容器/服务器部署时用 FL_ONEBOT_HOST 覆盖为 0.0.0.0 */
 const LISTEN_HOST = process.env.FL_ONEBOT_HOST || '127.0.0.1'
 
@@ -66,7 +68,7 @@ function wsCtrl (opcode, payload) {
 }
 
 /** 从缓冲里尽力解析出完整的客户端帧（客户端必须掩码）。返回 {frames:[{opcode,payload}], rest} */
-function wsParse (buf) {
+function wsParse (buf, expectMasked = true) {
   const frames = []
   let pos = 0
   while (pos + 2 <= buf.length) {
@@ -74,14 +76,18 @@ function wsParse (buf) {
     const opcode = buf[pos] & 0x0f
     const masked = (buf[pos + 1] & 0x80) !== 0
     let len = buf[pos + 1] & 0x7f
+    if (![0, 1, 2, 8, 9, 10].includes(opcode)) throw new Error('Invalid WebSocket opcode')
     let off = 2
     if (len === 126) {
       if (pos + 4 > buf.length) break
       len = buf.readUInt16BE(pos + 2); off = 4
     } else if (len === 127) {
       if (pos + 10 > buf.length) break
-      len = Number(buf.readBigUInt64BE(pos + 2)); off = 10
+      const wideLen = buf.readBigUInt64BE(pos + 2)
+      if (wideLen > BigInt(WS_MAX_FRAME)) throw new Error('WebSocket frame too large')
+      len = Number(wideLen); off = 10
     }
+    if (masked !== expectMasked || len > WS_MAX_FRAME || (opcode >= 8 && (!fin || len > 125 || (buf[pos + 1] & 0x7f) >= 126))) throw new Error('Invalid WebSocket frame')
     let mask = null
     if (masked) {
       if (pos + off + 4 > buf.length) break
@@ -1015,13 +1021,36 @@ function upgradeHandler (entry) {
   sock.on('data', (c) => {
     /* 监听重建时被吊销的连接：即使还有残留数据也不许再发指令 */
     if (client.revoked) { try { sock.destroy() } catch {}; return }
+    if (client.buf.length + c.length > WS_MAX_FRAME + 14) { sock.destroy(); return }
     client.buf = Buffer.concat([client.buf, c])
-    const { frames, rest } = wsParse(client.buf)
+    let parsed
+    try { parsed = wsParse(client.buf) } catch { sock.destroy(); return }
+    const { frames, rest } = parsed
     client.buf = rest
     for (const f of frames) {
       if (f.opcode === 8) { sock.end(); return } // close
       if (f.opcode === 9) sock.write(wsCtrl(0xA, f.payload)) // ping→pong，回显载荷
+      /* RFC6455 分片：opcode 0 续帧 + fin=0 首帧。主流 SDK 不分片，但按协议重组 */
+      if (f.opcode === 0) {
+        if (!client.fragmented) { sock.destroy(); return }
+        if (client.fragmented.length + f.payload.length > WS_MAX_MESSAGE) { sock.destroy(); return }
+        client.fragmented = Buffer.concat([client.fragmented, f.payload])
+        if (f.fin) {
+          f.opcode = client.fragmentOpcode
+          f.payload = client.fragmented
+          client.fragmented = null
+          client.fragmentOpcode = 0
+        } else continue
+      } else if (f.opcode === 1 || f.opcode === 2) {
+        if (client.fragmented) { sock.destroy(); return }
+        if (!f.fin) {
+          client.fragmented = f.payload
+          client.fragmentOpcode = f.opcode
+          continue
+        }
+      } else if (f.opcode !== 9 && f.opcode !== 10) { sock.destroy(); return }
       if (f.opcode === 1 || f.opcode === 2) {
+        if (f.payload.length > WS_MAX_MESSAGE) { sock.destroy(); return }
         try {
           const req = JSON.parse(f.payload.toString('utf8'))
           handleAction(req.action || '', req.params || {}, req.echo)
@@ -1035,6 +1064,7 @@ function upgradeHandler (entry) {
   sock.on('close', () => wsClients.delete(client))
   // 接入即补一条 lifecycle
   try { sock.write(wsFrame(JSON.stringify(kernel ? lifecycleEv() : {}))) } catch {}
+  if (head && head.length) sock.emit('data', head)
   }
   return handler
 }
