@@ -575,7 +575,7 @@ async function selfIdentity () {
   const uin = String(kernel.getSelfId() || '')
   if (!uin) throw new Error('本号 uin 还没探到')
   let uid = ''
-  try { uid = uidmap.resolve(uin) || '' } catch {}
+  try { const r = uidmap.resolve(uin); uid = r && r.ok ? r.uid : '' } catch {}
   if (!uid) throw new Error('本号 uid 未知（发条消息让 payload 认主后再试）')
   let nick = ''
   try {
@@ -891,7 +891,13 @@ export async function getFlashFileUrl ({ fileset_uuid: uuid, file_index: fileInd
 export async function sendFlashMsg ({ fileset_uuid: uuid, group_id: groupId, user_id: userId } = {}) {
   if (!uuid) throw new Error('fileset_uuid 必填')
   if (!groupId && !userId) throw new Error('group_id / user_id 至少填一个')
-  const body = bodySendFlash({ groupId: groupId ? Number(groupId) : undefined, targetUid: userId ? (uidmap.resolve(userId) || userId) : undefined, filesetUuid: uuid })
+  let targetUid
+  if (userId) {
+    const r = uidmap.resolve(userId)
+    if (!r.ok) throw new Error(r.msg)
+    targetUid = r.uid
+  }
+  const body = bodySendFlash({ groupId: groupId ? Number(groupId) : undefined, targetUid, filesetUuid: uuid })
   await oidb(0x93d7, 1, body)
   return { fileset_uuid: uuid, sent: true, message_id: 0 }
 }
