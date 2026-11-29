@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import * as kernel from './kernel.js'
+import * as uidmap from './uidmap.js'
 import { pv, pb, ps, rd, hexToBuf, cat, oidb } from './flash.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -350,7 +351,13 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
         raw = meta.url
       } else if (kind === 'record' || kind === 'video') {
         try {
-          const ntv = await ntv2UrlFor(meta, { kind, isGroup, groupUin: group_id, selfUid: '' })
+          /* c2c 场景块的 uid 字段不能恒空：私聊取直链必须带对方 uid（以前恒传 ''，
+             群聊验过、私聊这条路等于没通过）。解析不到维持空串，行为不比之前差 */
+          let peerUid = ''
+          if (!isGroup && user_id) {
+            try { const rr = uidmap.resolve(String(user_id)); if (rr && rr.ok) peerUid = rr.uid } catch { /* 保持空 */ }
+          }
+          const ntv = await ntv2UrlFor(meta, { kind, isGroup, groupUin: group_id, selfUid: peerUid })
           meta.signedUrl = ntv.url
           raw = ntv.url
           NTV2_LAST = ''

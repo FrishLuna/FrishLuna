@@ -685,6 +685,10 @@ export async function callOn (key, action, params = {}, timeoutMs = 15000) {
   const my = seq
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
+      /* 先取再删：overflow 标记是 q-overflow 时打在 pending 条目上的，
+         这里作用域里没有别的 p —— 野引用会在超时路径抛 ReferenceError，
+         调用方的 Promise 永不 resolve（永久挂死） */
+      const ent = pending.get(my)
       pending.delete(my)
       /* 还躺在队列里没写出去的，超时就撤掉；已经交给 QQ 的只能如实说结果未知 */
       let cancelled = false
@@ -693,7 +697,7 @@ export async function callOn (key, action, params = {}, timeoutMs = 15000) {
         ok: false,
         err: cancelled
           ? `命令未发出（排队超时，${action}）`
-          : p.overflow
+          : (ent && ent.overflow)
             ? `QQ 事件队列过载且回执，${action} 结果未知（可稍后重试）`
             : `QQ 响应超时（${timeoutMs}ms）：${action}，结果未知`,
         retcode: 1401
