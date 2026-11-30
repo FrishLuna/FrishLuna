@@ -140,6 +140,35 @@ export function leaveGroupBodyHex (group) {
   return Buffer.from(out).toString('hex')
 }
 
+/* 群资料修改（0x89A_0）：body = {1:群号, 2:settings{...}, 12:0}。
+   settings 里 0 也是有效值（开关打开），全部用 force 上 wire。 */
+export function groupAddOptionBodyHex (group, addType, question, answer) {
+  const t = Number(addType) === 55 ? 5 : num(addType)
+  const isQuestion = t === 4 || t === 5
+  const settings = []
+  flash.pv(settings, 16, t, true)
+  if (isQuestion) {
+    flash.ps(settings, 30, String(question ?? ''), true)
+    flash.ps(settings, 31, t === 4 ? String(answer ?? '') : '', true)
+  }
+  return oidbSettingsBodyHex(group, settings)
+}
+
+export function groupSearchBodyHex (group, noFingerOpen, noCodeFingerOpen) {
+  const settings = []
+  if (noFingerOpen !== undefined && noFingerOpen !== null) flash.pv(settings, 35, num(noFingerOpen), true)
+  if (noCodeFingerOpen !== undefined && noCodeFingerOpen !== null) flash.pv(settings, 36, num(noCodeFingerOpen), true)
+  return oidbSettingsBodyHex(group, settings)
+}
+
+function oidbSettingsBodyHex (group, settings) {
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pb(out, 2, Buffer.from(settings), true)
+  flash.pv(out, 12, 0, true)
+  return Buffer.from(out).toString('hex')
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -500,6 +529,24 @@ async function handleActionInner (action, params, echo) {
         return base('ok', 0, csrfData(action, c), '')
       }
       return base('ok', 0, c, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群加群选项 / 被搜索方式：OIDB 0x89A_0，settings 子消息按字段号区分。 */
+  if (action === 'set_group_add_option') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const hex = groupAddOptionBodyHex(params.group_id, params.add_type, params.group_question, params.group_answer)
+      await flash.oidb(0x89a, 0, Buffer.from(hex, 'hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_search') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const hex = groupSearchBodyHex(params.group_id, params.no_finger_open, params.no_code_finger_open)
+      await flash.oidb(0x89a, 0, Buffer.from(hex, 'hex'))
+      return base('ok', 0, null, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
