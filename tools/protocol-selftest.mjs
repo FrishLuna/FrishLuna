@@ -142,6 +142,32 @@ console.log('[5] onebot-server HTTP/WS')
     ok(!/暂不支持|未实现/.test(String(r.message || '')), 'get_csrf_token 被识别（非未实现 action）')
   }
 
+  // 群管理 OIDB body wire：独立编码器对照 SL 0x8FC_2 / 0x1097_1
+  {
+    const vi = (n) => { const o = []; let v = Number(n); while (v >= 128) { o.push((v % 128) + 128); v = Math.floor(v / 128) } o.push(v); return o }
+    const s = (f, str) => { const b = Buffer.from(String(str), 'utf8'); return [f * 8 + 2, ...vi(b.length), ...b] }
+    const v = (f, n) => [f * 8, ...vi(n)]
+    const m = (f, bytes) => [f * 8 + 2, ...vi(bytes.length), ...bytes]
+    const expectTitle = (uid, title) => Buffer.from([
+      ...v(1, 12345),
+      ...m(3, Buffer.from([
+        ...s(1, uid), ...s(5, title), ...v(6, 0xffffffff), ...s(7, title)
+      ]))
+    ]).toString('hex')
+    ok(server.specialTitleBodyHex(12345, 'u_abc', 'crown') === expectTitle('u_abc', 'crown'),
+      '头衔 0x8FC_2 wire：uinName(f7)=title、expireTime=-1')
+    ok(server.specialTitleBodyHex(12345, 'u_abc', '') === expectTitle('u_abc', ''),
+      '头衔空串仍显式上 wire（清空头衔）')
+    ok(server.leaveGroupBodyHex(12345) === Buffer.from(v(1, 12345)).toString('hex'),
+      '退群 0x1097_1 wire：仅 groupUin(f1)')
+
+    const ra = await post({ action: 'set_group_anonymous_ban', group_id: 12345, duration: 60 })
+    ok(ra.status === 'ok' && ra.retcode === 0, '匿名禁言标准名被识别（no-op 回 ok，不依赖内核）')
+    const rt = await post({ action: 'set_group_special_title', group_id: 0, user_id: 0 })
+    ok(rt.status === 'failed' && /暂不支持|未实现/.test(String(rt.message || '')) === false,
+      '头衔 action 被识别（非未实现）')
+  }
+
   // 正向 WS：握手 + 发 action + 收应答
   await new Promise((resolve, reject) => {
     const sock = net.connect(5799, '127.0.0.1')
