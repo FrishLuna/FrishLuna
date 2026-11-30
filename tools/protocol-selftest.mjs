@@ -145,9 +145,9 @@ console.log('[5] onebot-server HTTP/WS')
   // 群管理 OIDB body wire：独立编码器对照 SL 0x8FC_2 / 0x1097_1
   {
     const vi = (n) => { const o = []; let v = Number(n); while (v >= 128) { o.push((v % 128) + 128); v = Math.floor(v / 128) } o.push(v); return o }
-    const s = (f, str) => { const b = Buffer.from(String(str), 'utf8'); return [f * 8 + 2, ...vi(b.length), ...b] }
-    const v = (f, n) => [f * 8, ...vi(n)]
-    const m = (f, bytes) => [f * 8 + 2, ...vi(bytes.length), ...bytes]
+    const s = (f, str) => { const b = Buffer.from(String(str), 'utf8'); return [...vi(f * 8 + 2), ...vi(b.length), ...b] }
+    const v = (f, n) => [...vi(f * 8), ...vi(n)]
+    const m = (f, bytes) => [...vi(f * 8 + 2), ...vi(bytes.length), ...bytes]
     const expectTitle = (uid, title) => Buffer.from([
       ...v(1, 12345),
       ...m(3, Buffer.from([
@@ -161,11 +161,29 @@ console.log('[5] onebot-server HTTP/WS')
     ok(server.leaveGroupBodyHex(12345) === Buffer.from(v(1, 12345)).toString('hex'),
       '退群 0x1097_1 wire：仅 groupUin(f1)')
 
+    const bodyWith = (settings) => Buffer.from([...v(1, 12345), ...m(2, Buffer.from(settings)), ...v(12, 0)]).toString('hex')
+    ok(server.groupAddOptionBodyHex(12345, 4, 'q', 'a') === bodyWith([...v(16, 4), ...s(30, 'q'), ...s(31, 'a')]),
+      '加群选项 type4：question+answer 上 wire')
+    ok(server.groupAddOptionBodyHex(12345, 5, 'why', 'ignored') === bodyWith([...v(16, 5), ...s(30, 'why'), ...s(31, '')]),
+      '加群选项 type5：question-only、answer 清空')
+    ok(server.groupAddOptionBodyHex(12345, 55, 'why', '') === bodyWith([...v(16, 5), ...s(30, 'why'), ...s(31, '')]),
+      '加群选项 type55 映射为官方 type5')
+    ok(server.groupAddOptionBodyHex(12345, 2) === bodyWith([...v(16, 2)]),
+      '加群选项 type2：仅 addType，无 question/answer')
+    ok(server.groupSearchBodyHex(12345, 0, 1) === bodyWith([...v(35, 0), ...v(36, 1)]),
+      '被搜索方式：0 也显式上 wire（开关打开）')
+    ok(server.groupSearchBodyHex(12345, 1, undefined) === bodyWith([...v(35, 1)]),
+      '被搜索方式：未传字段不下发')
+
     const ra = await post({ action: 'set_group_anonymous_ban', group_id: 12345, duration: 60 })
     ok(ra.status === 'ok' && ra.retcode === 0, '匿名禁言标准名被识别（no-op 回 ok，不依赖内核）')
     const rt = await post({ action: 'set_group_special_title', group_id: 0, user_id: 0 })
     ok(rt.status === 'failed' && /暂不支持|未实现/.test(String(rt.message || '')) === false,
       '头衔 action 被识别（非未实现）')
+    for (const act of ['set_group_add_option', 'set_group_search']) {
+      const r = await post({ action: act, group_id: 12345 })
+      ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
+    }
   }
 
   // 正向 WS：握手 + 发 action + 收应答
