@@ -1205,6 +1205,42 @@ async function handleActionInner (action, params, echo) {
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
+  /* 换个人头像：本地路径 / base64:// / http 链接都收，上传走 cmdId 90 */
+  if (action === 'set_qq_avatar' || action === 'set_avatar') {
+    let file = String(params.file ?? params.path ?? '')
+    let b64 = String(params.base64 ?? '')
+    if (!file && !b64) return base('failed', 1400, null, '缺少 file（本地路径 / base64:// / http 链接）')
+    try {
+      if (file.startsWith('base64://')) { b64 = file.slice(9); file = '' } else if (/^https?:\/\//i.test(file)) {
+        const d = await media.downloadFile({ url: file })
+        file = d.file
+      } else if (file.startsWith('file://')) file = file.slice(7)
+      const r = await kernel.call('set_qq_avatar', b64 ? { base64: b64 } : { file }, 60000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      let d = r.ret
+      try { d = typeof d === 'string' ? JSON.parse(d) : d } catch { /* 原样返回 */ }
+      return base('ok', 0, d, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 添加收藏表情：本地路径 / base64:// / http 链接都收，两段上传在 payload 侧完成 */
+  if (action === 'add_custom_face') {
+    let file = String(params.file ?? params.path ?? params.url ?? '')
+    let b64 = String(params.base64 ?? '')
+    if (!file && !b64) return base('failed', 1400, null, '缺少 file（本地路径 / base64:// / http 链接）')
+    try {
+      if (file.startsWith('base64://')) { b64 = file.slice(9); file = '' } else if (/^https?:\/\//i.test(file)) {
+        const d = await media.downloadFile({ url: file })
+        file = d.file
+      } else if (file.startsWith('file://')) file = file.slice(7)
+      const r = await kernel.call('add_custom_face', b64 ? { base64: b64 } : { file }, 120000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      let d = r.ret
+      try { d = typeof d === 'string' ? JSON.parse(d) : d } catch { /* 原样返回 */ }
+      return base('ok', 0, d, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
   /* 群文件下载直链（0x6D6_2）：file_id 从 get_group_file_list 拿 */
   if (action === 'get_group_file_url') {
     try {
