@@ -301,6 +301,36 @@ console.log('[5] onebot-server HTTP/WS')
       const r = await post({ action: act })
       ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
     }
+
+    // 收藏夹（微云 collector）：信封编解码 + head/body wire + 回包解析
+    {
+      const coll = await import('../app/server/collection.js')
+      const flashMod = await import('../app/server/flash.js')
+      // 信封：magic+version+totalLen+bodyLen+reserved，head/body 拼接
+      const headHex = '0801'
+      const bodyHex = '1200'
+      const env = Buffer.from(coll.collectionEnvelopeHex(headHex, bodyHex), 'hex')
+      ok(env.subarray(0, 4).equals(Buffer.from([0x20, 0x13, 0x03, 0x29])), '收藏信封 magic 20 13 03 29')
+      ok(env.readUInt32BE(6) === env.length && env.readUInt32BE(10) === 2, '收藏信封 totalLen/bodyLen 大端正确')
+      // 请求头：timeStamp 用 BigInt（uint64 全 1 不能 Number）
+      const bodyB = Buffer.from(coll.collectionBodyHex({ timeStamp: 0xffffffffffffffffn, count: 50 }), 'hex')
+      const tsVarint = bodyB.includes(Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]))
+      ok(tsVarint, '收藏请求体：timeStamp 全 1 走 10 字节 BigInt varint（不丢精度）')
+      // 回包解析：构造 {2:operation{20000:page{1:[item],3:reachedBottom}}}
+      const item = Buffer.from([...s(1, 'cid-1'), ...v(2, 3), ...m(4, Buffer.from([...v(1, 1), ...v(2, 12345), ...s(5, 'grp')])), ...v(8, 2), ...m(15, Buffer.from(m(1, Buffer.from([...s(1, 'hello'), ...v(2, 1)]))))])
+      const page = Buffer.from([...m(1, item), ...v(3, 1)])
+      const opBody = Buffer.from(m(2, Buffer.from(m(20000, page))))
+      const respEnv = coll.collectionEnvelopeHex('0801', opBody.toString('hex'))
+      const { head, body } = coll.decodeCollectionEnvelope(respEnv)
+      ok(head !== null && body !== null, '收藏回包解码：head/body 分离')
+      const itemObj = coll.mapCollectionItem(flashMod.rd(item))
+      ok(itemObj.cid === 'cid-1' && itemObj.type === 3 && itemObj.author.num_id === '12345' && itemObj.summary.text === 'hello' && itemObj.summary.truncated === true,
+        '收藏条目映射：cid/type/作者/文本摘要')
+    }
+    {
+      const r = await post({ action: 'get_collection_list' })
+      ok(!/暂不支持|未实现/.test(String(r.message || '')), 'get_collection_list 被识别（非未实现）')
+    }
   }
 
   // 正向 WS：握手 + 发 action + 收应答

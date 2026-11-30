@@ -11,6 +11,7 @@ import * as media from './media-dl.js'
 import * as flash from './flash.js'
 import * as approval from './request-approval.js'
 import * as extended from './extended.js'
+import * as collection from './collection.js'
 
 export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 11 事件
 
@@ -912,6 +913,14 @@ async function handleActionInner (action, params, echo) {
       if (!d) return base('failed', 1404, null, `群 ${params.group_id} 未返回加群选项`)
       if (d.result) return base('failed', 1500, null, `读取失败 result=${d.result}`)
       return base('ok', 0, { robot_member_switch: d.robot_member_switch, robot_member_examine: d.robot_member_examine }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 收藏（收藏夹，非表情）：微云 collector.fcg 自定义二进制信封，见 collection.js */
+  if (action === 'get_collection_list') {
+    try {
+      const r = await collection.listCollection({ category: params.category, count: params.count })
+      return base('ok', 0, r, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
