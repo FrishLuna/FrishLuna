@@ -169,6 +169,101 @@ function oidbSettingsBodyHex (group, settings) {
   return Buffer.from(out).toString('hex')
 }
 
+/* 群详情读值（0x88D_0）：请求 mask 里 bool(true)=1、字符串 mask 用空串显式上 wire。
+   这是「按位改」类 action 的前提——先读当前 privilegeFlag/groupFlagExt4 再回写。 */
+export function groupDetailReqHex (group) {
+  const flags = []
+  for (const f of [1, 2, 5, 6, 7, 10, 21, 22, 23, 45, 56, 82, 83, 101]) flash.pv(flags, f, 1, true)
+  for (const f of [15, 16, 24, 25, 29]) flash.ps(flags, f, '', true)
+  const config = []
+  flash.pv(config, 1, num(group), true)
+  flash.pb(config, 2, Buffer.from(flags), true)
+  const out = []
+  flash.pv(out, 1, 537099973, true)
+  flash.pb(out, 2, Buffer.from(config), true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 0x89A_0 按位改：uint32 flag 按 mask 合并，>>>0 保持无符号（JS 位运算默认有符号）。 */
+const INVITE_MASK = 0x06100000
+const INVITE_BITS = {
+  disabled: 0x04000000,
+  require_approval: 0,
+  no_approval: 0x00100000,
+  no_approval_under_100: 0x02000000
+}
+const PERM_BITS = { upload_album: 0x1, temporary_session: 0x10000, create_group: 0x8000 }
+
+export function invitePolicySettings (current, policy) {
+  const base = (num(current) >>> 0)
+  const want = INVITE_BITS[policy]
+  if (want === undefined) return null
+  const flag = ((base & ~INVITE_MASK) | (want & INVITE_MASK)) >>> 0
+  return { flag, mask: INVITE_MASK, allow: policy === 'disabled' ? 0 : 1 }
+}
+
+export function memberPermissionSettings (current, permission, allow) {
+  const mask = PERM_BITS[permission]
+  if (mask === undefined) return null
+  const base = (num(current) >>> 0)
+  const flag = (allow ? (base & ~mask) : (base | mask)) >>> 0
+  return { flag, mask }
+}
+
+export function historyVisibilitySettings (visible) {
+  return { flag: visible ? 0x4 : 0, mask: 0x4 }
+}
+
+export function invitePolicyBodyHex (group, s) {
+  const settings = []
+  flash.pv(settings, 23, s.flag, true)
+  flash.pv(settings, 24, s.mask, true)
+  flash.pv(settings, 29, s.allow, true)
+  return oidbSettingsBodyHex(group, settings)
+}
+
+export function memberPermissionBodyHex (group, s) {
+  const settings = []
+  flash.pv(settings, 23, s.flag, true)
+  flash.pv(settings, 24, s.mask, true)
+  return oidbSettingsBodyHex(group, settings)
+}
+
+export function historyVisibilityBodyHex (group, s) {
+  const settings = []
+  flash.pv(settings, 42, s.flag, true)
+  flash.pv(settings, 43, s.mask, true)
+  return oidbSettingsBodyHex(group, settings)
+}
+
+/* 解析 0x88D_0 回包 body：{1:{1:群号,3:results{...}}}，返回扁平字段。 */
+export function parseGroupDetail (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const gi = top.f(1)
+  if (!gi) return null
+  const info = flash.rd(gi)
+  const r = info.f(3)
+  if (!r) return null
+  const d = flash.rd(r)
+  return {
+    group_id: info.num(1),
+    group_name: d.str(15),
+    member_count: d.num(6),
+    max_member_count: d.num(5),
+    group_create_time: d.num(2),
+    group_level: d.num(10),
+    group_memo: d.str(16),
+    add_type: d.num(7),
+    question: d.str(24),
+    answer: d.str(25),
+    privilege_flag: d.num(56),
+    group_flag_ext4: d.num(101),
+    no_finger_open: d.num(82),
+    no_code_finger_open: d.num(83),
+    shut_up_all_timestamp: d.num(45)
+  }
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -462,6 +557,18 @@ async function handleActionInner (action, params, echo) {
     if (!hit) return base('failed', 1404, null, `群 ${want} 不在本号群列表里`)
     return base('ok', 0, hit, '')
   }
+  /* 群详情扩展：走 OIDB 0x88D_0 直读，能覆盖未加入的群与整表没有的等级/建群时间/权限位。 */
+  if (action === 'get_group_info_ex' || action === 'get_group_detail_info') {
+    const gid = num(params.group_id)
+    if (!gid) return base('failed', 1400, null, '缺少 group_id')
+    try {
+      const bodyHex = groupDetailReqHex(gid)
+      const raw = await flash.oidb(0x88d, 0, Buffer.from(bodyHex, 'hex'))
+      const d = parseGroupDetail(raw.toString('hex'))
+      if (!d) return base('failed', 1404, null, `查不到群 ${gid} 的详情`)
+      return base('ok', 0, d, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
   if (action === 'get_group_member_info') {
     const gid = num(params.group_id)
     if (!gid) return base('failed', 1400, null, '缺少 group_id')
@@ -529,6 +636,73 @@ async function handleActionInner (action, params, echo) {
         return base('ok', 0, csrfData(action, c), '')
       }
       return base('ok', 0, c, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群权限按位改：先经 0x88D_0 读当前 privilegeFlag，按 mask 合并后 0x89A_0 回写。 */
+  const readPrivilegeFlag = async (gid) => {
+    const raw = await flash.oidb(0x88d, 0, Buffer.from(groupDetailReqHex(gid), 'hex'))
+    const d = parseGroupDetail(raw.toString('hex'))
+    if (!d) throw new Error(`查不到群 ${gid} 的详情`)
+    return d
+  }
+  if (action === 'set_group_member_permissions' || action === 'set_group_member_invite_policy' || action === 'set_group_new_member_history_visibility') {
+    const gid = num(params.group_id)
+    if (!gid) return base('failed', 1400, null, '缺少 group_id')
+    if (kernel.isBlockedGroup(gid)) return base('failed', 1400, null, `群 ${gid} 在禁止发送名单内`)
+    try {
+      const d = await readPrivilegeFlag(gid)
+      let s = null
+      let hex = ''
+      if (action === 'set_group_member_permissions') {
+        const updates = [
+          ['upload_album', params.allow_member_upload_album],
+          ['temporary_session', params.allow_member_temporary_session],
+          ['create_group', params.allow_member_create_group]
+        ].filter(([, v]) => v !== undefined)
+        if (!updates.length) return base('failed', 1400, null, '至少提供一个 allow_member_* 参数')
+        let cur = d.privilege_flag
+        for (const [perm, v] of updates) {
+          s = memberPermissionSettings(cur, perm, !!v)
+          cur = s.flag
+          await flash.oidb(0x89a, 0, Buffer.from(memberPermissionBodyHex(gid, s), 'hex'))
+        }
+        return base('ok', 0, null, '')
+      } else if (action === 'set_group_member_invite_policy') {
+        s = invitePolicySettings(d.privilege_flag, params.policy)
+        if (!s) return base('failed', 1400, null, 'policy 取值不合法')
+        hex = invitePolicyBodyHex(gid, s)
+      } else {
+        s = historyVisibilitySettings(!!params.visible)
+        hex = historyVisibilityBodyHex(gid, s)
+      }
+      await flash.oidb(0x89a, 0, Buffer.from(hex, 'hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_group_admin_settings') {
+    const gid = num(params.group_id)
+    if (!gid) return base('failed', 1400, null, '缺少 group_id')
+    try {
+      const d = await readPrivilegeFlag(gid)
+      return base('ok', 0, {
+        add_type: d.add_type,
+        group_question: d.question,
+        group_answer: d.answer,
+        member_invite_policy: (() => {
+          const bits = (d.privilege_flag >>> 0) & INVITE_MASK
+          if ((bits & 0x04000000) !== 0) return 'disabled'
+          if ((bits & 0x02000000) !== 0) return 'no_approval_under_100'
+          if ((bits & 0x00100000) !== 0) return 'no_approval'
+          return 'require_approval'
+        })(),
+        allow_member_upload_album: (d.privilege_flag & PERM_BITS.upload_album) === 0,
+        allow_member_temporary_session: (d.privilege_flag & PERM_BITS.temporary_session) === 0,
+        allow_member_create_group: (d.privilege_flag & PERM_BITS.create_group) === 0,
+        new_member_history_visible: d.group_flag_ext4 === 1 || (d.group_flag_ext4 & 0x4) !== 0,
+        no_finger_open: d.no_finger_open,
+        no_code_finger_open: d.no_code_finger_open
+      }, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
