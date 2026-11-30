@@ -119,6 +119,27 @@ export function csrfData (action, c) {
   return action === 'get_csrf_token' ? { token } : { token, bkn: token }
 }
 
+/* 群管理 OIDB body（纯函数便于按 wire 单测）。
+   头衔 0x8FC_2：uinName(f7) 必须镜像 specialTitle(f5)，否则服务端回成功却静默不生效；
+   空标题也要显式上 wire 才能清空；expireTime 用 -1 的 uint32 形式 0xffffffff（永久）。 */
+export function specialTitleBodyHex (group, uid, title) {
+  const member = []
+  flash.ps(member, 1, String(uid ?? ''), true)
+  flash.ps(member, 5, String(title ?? ''), true)
+  flash.pv(member, 6, 0xffffffff, true)
+  flash.ps(member, 7, String(title ?? ''), true)
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pb(out, 3, Buffer.from(member), true)
+  return Buffer.from(out).toString('hex')
+}
+
+export function leaveGroupBodyHex (group) {
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  return Buffer.from(out).toString('hex')
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -391,6 +412,9 @@ async function handleActionInner (action, params, echo) {
   if (action === 'can_send_image' || action === 'can_send_record' || action === 'can_send_video' || action === 'can_send_file') {
     return base('ok', 0, { yes: true }, '')
   }
+  /* 匿名禁言：OneBot 标准 action，上游未落实底层能力，纯协议兼容不依赖内核，
+     任何状态都回 ok，避免标准客户端因「未实现」中断。 */
+  if (action === 'set_group_anonymous_ban') return base('ok', 0, null, '')
   if (!st.online) {
     // 未就绪时显式失败
     return base('failed', 1404, null, '消息服务未连接，操作未执行（请确认 QQ 已启动）')
@@ -476,6 +500,24 @@ async function handleActionInner (action, params, echo) {
         return base('ok', 0, csrfData(action, c), '')
       }
       return base('ok', 0, c, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群专属头衔 / 退群：OIDB 直发（0x8FC_2 / 0x1097_1），body 由本层拼，走通用 OIDB 通道。 */
+  if (action === 'set_group_special_title') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const r0 = resolveUid(params.user_id)
+      const uid = r0.ok ? r0.uid : String(params.user_id ?? '')
+      await flash.oidb(0x8fc, 2, Buffer.from(specialTitleBodyHex(params.group_id, uid, params.special_title ?? ''), 'hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_leave') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      await flash.oidb(0x1097, 1, Buffer.from(leaveGroupBodyHex(params.group_id), 'hex'))
+      return base('ok', 0, null, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
