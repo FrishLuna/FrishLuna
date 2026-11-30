@@ -112,6 +112,13 @@ function num (v) {
   return Number.isFinite(n) ? n : 0
 }
 
+/* CSRF 凭证响应：get_csrf_token 走 OneBot 标准字段 token，历史别名 get_csrf_tokens
+   同时保留 bkn。抽出纯函数便于单测，凭证获取本身仍走 qzone.credentials。 */
+export function csrfData (action, c) {
+  const token = String((c && (c.bkn ?? c.token)) || '')
+  return action === 'get_csrf_token' ? { token } : { token, bkn: token }
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -457,13 +464,17 @@ async function handleActionInner (action, params, echo) {
     catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
-  /* 登录凭证（get_cookies / get_csrf_tokens / get_credentials）
-   * 组合逻辑在 qzone.js credentials()（clientKey+pskey+bkn），OneBot 与实验台共用 */
-  if (action === 'get_cookies' || action === 'get_csrf_tokens' || action === 'get_credentials') {
+  /* 登录凭证（get_cookies / get_csrf_token / get_credentials）
+   * 组合逻辑在 qzone.js credentials()（clientKey+pskey+bkn），OneBot 与实验台共用。
+   * get_csrf_token 是 OneBot 标准名（返回 {token}）；get_csrf_tokens 是历史别名，
+   * 两者都接受，字段同时给 token 与 bkn 以兼容不同客户端。 */
+  if (action === 'get_cookies' || action === 'get_csrf_token' || action === 'get_csrf_tokens' || action === 'get_credentials') {
     try {
       const c = await qzone.credentials()
       if (action === 'get_cookies') return base('ok', 0, { cookies: c.cookies }, '')
-      if (action === 'get_csrf_tokens') return base('ok', 0, { bkn: c.bkn }, '')
+      if (action === 'get_csrf_token' || action === 'get_csrf_tokens') {
+        return base('ok', 0, csrfData(action, c), '')
+      }
       return base('ok', 0, c, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }

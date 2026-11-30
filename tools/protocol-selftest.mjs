@@ -132,6 +132,16 @@ console.log('[5] onebot-server HTTP/WS')
   const bad = await post({ action: 'get_version_info' }, 'fl_wrong')
   ok(bad.status === 'failed' && bad.retcode === 1403, '鉴权失败 1403')
 
+  // get_csrf_token（OneBot 标准单数名）按标准字段返回 token，历史别名仍带 bkn
+  {
+    const d1 = server.csrfData('get_csrf_token', { bkn: '12345' })
+    ok(d1.token === '12345' && d1.bkn === undefined, 'get_csrf_token 只回标准 token 字段')
+    const d2 = server.csrfData('get_csrf_tokens', { bkn: '12345' })
+    ok(d2.token === '12345' && d2.bkn === '12345', 'get_csrf_tokens 历史别名 token+bkn 兼容')
+    const r = await post({ action: 'get_csrf_token' })
+    ok(!/暂不支持|未实现/.test(String(r.message || '')), 'get_csrf_token 被识别（非未实现 action）')
+  }
+
   // 正向 WS：握手 + 发 action + 收应答
   await new Promise((resolve, reject) => {
     const sock = net.connect(5799, '127.0.0.1')
