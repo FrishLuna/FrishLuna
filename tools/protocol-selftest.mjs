@@ -227,6 +227,30 @@ console.log('[5] onebot-server HTTP/WS')
       const r = await post({ action: act, group_id: 12345 })
       ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
     }
+
+    // 机器人加群选项 0xEF0_1 读 / 0xF00_3 写（uinForm）：wire + 回包解析
+    {
+      const filter = [...v(29, 1), ...v(30, 1)]
+      ok(server.robotAddOptionReadHex(12345) === Buffer.from([...v(1, 12345), ...m(2, Buffer.from(filter))]).toString('hex'),
+        '加群选项读请求：f1 群号 + f2 filter{29,30}')
+      // 写：{1:群号, 2:info{1:群号, 2:ext{29,30}}}；0 值也要 force 上 wire
+      const info = [...v(1, 12345), ...m(2, Buffer.from([...v(29, 0), ...v(30, 1)]))]
+      ok(server.robotAddOptionWriteHex(12345, 0, 1) === Buffer.from([...v(1, 12345), ...m(2, Buffer.from(info))]).toString('hex'),
+        '加群选项写请求：0 值 f29 仍上 wire')
+      const infoPartial = [...v(1, 12345), ...m(2, Buffer.from([...v(29, 2)]))]
+      ok(server.robotAddOptionWriteHex(12345, 2, undefined) === Buffer.from([...v(1, 12345), ...m(2, Buffer.from(infoPartial))]).toString('hex'),
+        '加群选项写请求：省略参数不下发')
+      // 回包 {1:item{1:群号, 2:resultCode, 3:ext{29,30}}}
+      const ext = [...v(29, 1), ...v(30, 2)]
+      const item = [...v(1, 12345), ...v(2, 0), ...m(3, Buffer.from(ext))]
+      const parsed = server.parseRobotAddOption(Buffer.from(m(1, Buffer.from(item))).toString('hex'))
+      ok(parsed && parsed.robot_member_switch === 1 && parsed.robot_member_examine === 2 && parsed.result === 0,
+        '加群选项回包解析：开关/审核/结果码')
+    }
+    for (const act of ['set_group_robot_add_option', 'get_group_robot_add_option']) {
+      const r = await post({ action: act, group_id: 0 })
+      ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
+    }
   }
 
   // 正向 WS：握手 + 发 action + 收应答
