@@ -494,9 +494,20 @@ function translate (action, params) {
       }
     }
     case 'emoji_likes_list':
-      return { name: 'emojiLikesList', args: { id: String(p.group_id ?? ''), msgSeq: String(p.msgSeq ?? '') } }
-    /* OIDB 通道（payload/qzone.js，Buffer 口径）：OIDB 145 不可用的根因是
-       Uint8Array 被 napi coerce 成字符串，改传 Buffer 即可用 */
+      return {
+        name: 'emojiLikesList',
+        args: {
+          id: String(p.group_id ?? ''),
+          msgSeq: String(p.msgSeq ?? ''),
+          emojiId: String(p.emoji_id ?? ''),
+          emojiType: p.emoji_type,
+          cookie: p.cookie,
+          count: p.count,
+          isFirst: p.is_first
+        }
+      }
+    /* ---------- P8：OIDB 通道（payload/qzone.js，Buffer 口径；「OIDB 145 死刑」
+       已翻案——根因是 Uint8Array 被 napi coerce 成字符串，Buffer 一直可用） ---------- */
     case 'get_client_key':
       return { name: 'oidbClientKey', args: {} }
     case 'get_pskey':

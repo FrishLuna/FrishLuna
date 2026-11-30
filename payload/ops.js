@@ -690,6 +690,8 @@
             subMsgType: Number(m.subMsgType || 0),
             sendType: Number(m.sendType || 0),
             chatType: Number(m.chatType || 0),
+            /* 这条消息上已贴的表情（per-message 真相，内核消息对象自带） */
+            emojiLikes: JSON.stringify(m.emojiLikesList || []),
             elements: JSON.stringify(m.elements || []).slice(0, 8000)
           }
         })))
@@ -827,23 +829,37 @@
   }
 
 
-  /* 表情回应查询（只读）：验证贴表情是否真的生效。 */
+  /* 表情回应名单（只读）。内核签名固定 7 参、少一个直接 assertion：
+     (body, msgSeq, emojiId, emojiType, cookie, count, isFirst) */
   OPS.emojiLikesList = function (a) {
     var ms = svc('getMsgService')
-    var peer = String((a && a.id) || '')
-    var msgSeq = String((a && (a.msgSeq || a.msgId)) || '')
+    a = a || {}
+    var peer = String(a.id || '')
+    var msgSeq = String(a.msgSeq || a.msgId || '')
     if (!peer || !msgSeq) throw new Error('需要群号和消息序号')
-    function fmt (r) {
-      var s = ''
-      try { s = JSON.stringify(r).slice(0, 400) } catch (e) {}
-      return s || String(r)
-    }
-    return callVariants('getMsgEmojiLikesList', [
-      function () { return ms.getMsgEmojiLikesList({ chatType: 2, peerUid: peer, guildId: '' }, msgSeq, '128077', 2, 0, 1, 20) },
-      function () { return ms.getMsgEmojiLikesList({ chatType: 2, peerUid: peer, guildId: '' }, msgSeq, '128077', 2, 1, 20, 0) },
-      function () { return ms.getMsgEmojiLikesList({ chatType: 2, peerUid: peer, guildId: '' }, msgSeq, '128077', 2, 1, 20, 1) },
-      function () { return ms.getMsgEmojiLikesList({ chatType: 2, peerUid: peer, guildId: '' }, Number(msgSeq), '128077', 2, 1, 20, 1) }
-    ], function (r) { return fmt(r) })
+    var code = String(a.emojiId || a.code || '128077')
+    var type = Number(a.emojiType || (code.length > 3 ? 2 : 1))
+    var cookie = String(a.cookie || '')
+    var count = Math.max(1, Math.min(50, Number(a.count) || 20))
+    var isFirst = Number(a.isFirst == null ? 1 : a.isFirst)
+    var body = { chatType: 2, peerUid: peer, guildId: '' }
+    return Promise.resolve(ms.getMsgEmojiLikesList(body, msgSeq, code, type, cookie, count, isFirst)).then(function (r) {
+      if (!r) throw new Error('查询表情名单失败：QQ 暂无响应')
+      if (Number(r.result) !== 0) throw new Error('查询表情名单失败（' + r.result + '）：' + (r.errMsg || ''))
+      var list = Array.isArray(r.emojiLikesList) ? r.emojiLikesList : []
+      return JSON.stringify({
+        users: list.map(function (u) {
+          return {
+            user_id: Number(u.uin || 0),
+            uid: String(u.uid || ''),
+            nickname: String(u.nick || u.nickName || '')
+          }
+        }),
+        cookie: String(r.cookie || ''),
+        is_first: !!r.isFirstPage,
+        is_last: !!r.isLastPage
+      })
+    }, function (e) { throw new Error('查询表情名单被拒绝：' + ((e && e.message) || e)) })
   }
 
   OPS.recentList = function () {

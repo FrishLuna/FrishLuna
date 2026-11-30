@@ -682,6 +682,7 @@ function shapeRead (action, d, params) {
           real_id: String(m.msgSeq ?? ''),
           message: segs,
           raw_message: segsToRaw(segs),
+          emoji_likes: (() => { try { return JSON.parse(m.emojiLikes || '[]') } catch { return [] } })(),
           sender: {
             user_id: qqOf(m.uid, m.uin),
             uid: String(m.uid ?? ''),
@@ -1123,7 +1124,9 @@ async function handleActionInner (action, params, echo) {
     if (typeof d === 'string') { try { d = JSON.parse(d) } catch { d = null } }
     const hit = arrOf(d).find((m) => String(m.msgId ?? '') === String(kid))
     if (!hit) throw new Error(`群 ${gid} 最近 50 条里找不到这条消息，取不到消息序号`)
-    return { group: gid, seq: num(hit.msgSeq), random: num(hit.msgRandom) }
+    let emojiLikes = []
+    try { emojiLikes = JSON.parse(hit.emojiLikes || '[]') } catch { emojiLikes = [] }
+    return { group: gid, seq: num(hit.msgSeq), random: num(hit.msgRandom), emojiLikes }
   }
 
   /* 资料卡点赞：先走会话方法，失败再按 uid 直发 0x7E5_104（服务端只认 uid 形式）。 */
@@ -1163,18 +1166,49 @@ async function handleActionInner (action, params, echo) {
     if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
     try {
       const loc = await locateGroupMsg(params.message_id)
+      /* 内核方法签名固定 7 参，比裸包稳；失败再退回 0x9083_1 */
+      const kr = await kernel.call('emoji_likes_list', {
+        group_id: loc.group,
+        msgSeq: String(loc.seq),
+        emoji_id: params.emoji_id,
+        emoji_type: params.emoji_type,
+        cookie: params.cookie,
+        count: params.count
+      }, 15000)
+      if (kr.ok) {
+        let kd = kr.ret
+        try { kd = typeof kd === 'string' ? JSON.parse(kd) : kd } catch { kd = null }
+        if (kd && Array.isArray(kd.users)) return base('ok', 0, kd, '')
+      }
       const hex = emojiLikesReqHex(loc.group, loc.seq, params.emoji_id, params.emoji_type, params.cookie, params.count)
-      const raw = await flash.oidb(0x9083, 1, Buffer.from(hex, 'hex'))
-      return base('ok', 0, parseEmojiLikes(raw.toString('hex')), '')
+      const raw = await flash.oidb(0x9083, 1, Buffer.from(hex, 'hex'), !!params.uin_form)
+      const out = parseEmojiLikes(raw.toString('hex'))
+      if (params.debug) out._raw = raw.toString('hex').slice(0, 400)
+      return base('ok', 0, out, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
-  /* 一条消息上已贴了哪些表情 0x9084_1 */
-  if (action === 'get_group_reaction_summary') {
+  /* 一条消息上已贴了哪些表情：真相在消息对象自带的 emojiLikesList 里。
+     0x9084_1 回的是「最近用过的表情目录」（全局），拿它当单条表情汇总是错的。 */
+  if (action === 'get_group_reaction_summary' || action === 'get_msg_reactions') {
     if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
     try {
       const loc = await locateGroupMsg(params.message_id)
-      const raw = await flash.oidb(0x9084, 1, Buffer.from(reactionSummaryReqHex(loc.group, loc.seq), 'hex'))
+      const list = Array.isArray(loc.emojiLikes) ? loc.emojiLikes : []
+      const out = list.map((e) => ({
+        emoji_id: String(e.emojiId ?? e.emoji_id ?? ''),
+        emoji_type: num(e.emojiType ?? e.emoji_type),
+        count: num(e.count ?? e.emojiCount),
+        last_reaction_time: num(e.lastReactionTime)
+      })).filter((e) => e.emoji_id)
+      return base('ok', 0, out, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 最近用过的表情目录 0x9084_1（全局，与具体消息无关） */
+  if (action === 'get_recent_emoji_catalog') {
+    try {
+      const raw = await flash.oidb(0x9084, 1, Buffer.from(reactionSummaryReqHex(num(params.group_id), 0), 'hex'))
       return base('ok', 0, parseReactionSummary(raw.toString('hex')), '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
