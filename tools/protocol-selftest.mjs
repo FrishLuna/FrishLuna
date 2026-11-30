@@ -175,6 +175,49 @@ console.log('[5] onebot-server HTTP/WS')
     ok(server.groupSearchBodyHex(12345, 1, undefined) === bodyWith([...v(35, 1)]),
       '被搜索方式：未传字段不下发')
 
+    // 群详情读值 0x88D_0：请求 mask + 回包解析 + 按位改合并
+    {
+      const req = Buffer.from(server.groupDetailReqHex(12345), 'hex')
+      const rdReq = (buf) => {
+        const fields = new Map(); let p = 0
+        const varint = () => { let x = 0n, sh = 0n; for (;;) { const b = buf[p++]; x |= BigInt(b & 0x7f) << sh; sh += 7n; if (!(b & 0x80)) break } return x }
+        while (p < buf.length) { const t = varint(), f = Number(t >> 3n), w = Number(t & 7n); if (!fields.has(f)) fields.set(f, []); if (w === 0) fields.get(f).push(varint()); else if (w === 2) { const len = Number(varint()); fields.get(f).push(buf.subarray(p, p + len)); p += len } }
+        return { num: (f) => Number((fields.get(f) || [])[0] ?? 0n), buf: (f) => (fields.get(f) || [])[0] }
+      }
+      const top = rdReq(req)
+      ok(top.num(1) === 537099973 && !!top.buf(2), '群详情请求：field1 魔数 + config(f2)')
+      const flags = rdReq(rdReq(top.buf(2)).buf(2))
+      ok(flags.num(56) === 1 && flags.num(101) === 1 && flags.num(82) === 1 && flags.num(83) === 1,
+        '群详情请求：权限位/历史/搜索开关 mask 全下发')
+      ok(flags.buf(15) && flags.buf(15).length === 0, '群详情请求：字符串 mask 空串上 wire')
+
+      // 构造回包 {1:{1:群号, 3:results{7:addType,56:privilege,101:ext4,82/83:search}}}
+      const results = [...v(7, 2), ...v(56, 0x04000000), ...v(101, 1), ...v(82, 0), ...v(83, 1)]
+      const gi = [...v(1, 12345), ...m(3, Buffer.from(results))]
+      const respBody = Buffer.from(m(1, Buffer.from(gi))).toString('hex')
+      const d = server.parseGroupDetail(respBody)
+      ok(d && d.group_id === 12345 && d.add_type === 2 && d.privilege_flag === 0x04000000 && d.group_flag_ext4 === 1,
+        '群详情回包解析：群号/addType/权限位/历史开关')
+      ok(d && d.no_finger_open === 0 && d.no_code_finger_open === 1, '群详情回包解析：搜索开关 0 不丢')
+
+      // 按位改：disabled = 置 0x04000000 位，保留其他位
+      const s = server.invitePolicySettings(0x000f0001, 'disabled')
+      ok(s && s.flag === 0x040f0001 && s.mask === 0x06100000 && s.allow === 0,
+        '邀请策略 disabled：置位且保留无关位')
+      const s2 = server.memberPermissionSettings(0x00000003, 'upload_album', true)
+      ok(s2 && s2.flag === 0x00000002 && s2.mask === 0x1, '成员权限 allow：清 deny 位')
+      const s3 = server.historyVisibilitySettings(false)
+      ok(s3 && s3.flag === 0 && s3.mask === 0x4, '历史可见关闭：flag=0 但 mask 仍上 wire')
+      const invHex = server.invitePolicyBodyHex(12345, s)
+      ok(invHex === bodyWith([...v(23, s.flag), ...v(24, s.mask), ...v(29, 0)]),
+        '邀请策略 body：f23/f24/f29 全 force 上 wire')
+    }
+
+    for (const act of ['get_group_info_ex', 'get_group_detail_info', 'set_group_member_permissions', 'set_group_member_invite_policy', 'set_group_new_member_history_visibility', 'get_group_admin_settings']) {
+      const r = await post({ action: act, group_id: 0 })
+      ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
+    }
+
     const ra = await post({ action: 'set_group_anonymous_ban', group_id: 12345, duration: 60 })
     ok(ra.status === 'ok' && ra.retcode === 0, '匿名禁言标准名被识别（no-op 回 ok，不依赖内核）')
     const rt = await post({ action: 'set_group_special_title', group_id: 0, user_id: 0 })
