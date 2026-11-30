@@ -264,6 +264,47 @@ export function parseGroupDetail (bodyHex) {
   }
 }
 
+/* 机器人加群选项（0xEF0_1 读 / 0xF00_3 写，uinForm=true）：
+   读 {1:群号, 2:filter{29:开关,30:审核}}；写 {1:群号, 2:info{1:群号, 2:ext{29:开关,30:审核}}}。
+   字段 29/30 的 0 也是有效值，必须 force 上 wire。 */
+export function robotAddOptionReadHex (group) {
+  const filter = []
+  flash.pv(filter, 29, 1, true)
+  flash.pv(filter, 30, 1, true)
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pb(out, 2, Buffer.from(filter), true)
+  return Buffer.from(out).toString('hex')
+}
+
+export function robotAddOptionWriteHex (group, sw, examine) {
+  const ext = []
+  if (sw !== undefined && sw !== null) flash.pv(ext, 29, num(sw), true)
+  if (examine !== undefined && examine !== null) flash.pv(ext, 30, num(examine), true)
+  const info = []
+  flash.pv(info, 1, num(group), true)
+  flash.pb(info, 2, Buffer.from(ext), true)
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pb(out, 2, Buffer.from(info), true)
+  return Buffer.from(out).toString('hex')
+}
+
+export function parseRobotAddOption (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const itemBuf = top.f(1)
+  if (!itemBuf) return null
+  const item = flash.rd(itemBuf)
+  const extBuf = item.f(3)
+  if (!extBuf) return { result: item.num(2), robot_member_switch: 0, robot_member_examine: 0 }
+  const ext = flash.rd(extBuf)
+  return {
+    result: item.num(2),
+    robot_member_switch: ext.num(29),
+    robot_member_examine: ext.num(30)
+  }
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -739,6 +780,29 @@ async function handleActionInner (action, params, echo) {
     try {
       await flash.oidb(0x1097, 1, Buffer.from(leaveGroupBodyHex(params.group_id), 'hex'))
       return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  /* 机器人加群选项（0xF00_3 写 / 0xEF0_1 读，uinForm），省略的参数保持不变。 */
+  if (action === 'set_group_robot_add_option') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    const sw = params.robot_member_switch
+    const ex = params.robot_member_examine
+    if ((sw === undefined || sw === null) && (ex === undefined || ex === null)) return base('ok', 0, null, '')
+    try {
+      const r = await flash.oidb(0xf00, 3, Buffer.from(robotAddOptionWriteHex(params.group_id, sw, ex), 'hex'), true)
+      const d = flash.rd(r)
+      const result = d.num(2)
+      if (result) return base('failed', 1500, null, `设置失败 result=${result}`)
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_group_robot_add_option') {
+    try {
+      const r = await flash.oidb(0xef0, 1, Buffer.from(robotAddOptionReadHex(params.group_id), 'hex'), true)
+      const d = parseRobotAddOption(r.toString('hex'))
+      if (!d) return base('failed', 1404, null, `群 ${params.group_id} 未返回加群选项`)
+      if (d.result) return base('failed', 1500, null, `读取失败 result=${d.result}`)
+      return base('ok', 0, { robot_member_switch: d.robot_member_switch, robot_member_examine: d.robot_member_examine }, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
