@@ -345,7 +345,9 @@ console.log('[5] onebot-server HTTP/WS')
         '资料写入：昵称/个人说明/性别分表')
       ok(server.setProfileHex(10001, {}) === Buffer.from(v(1, 10001)).toString('hex'), '资料写入：空参数只带 uin')
     }
-    for (const act of ['fetch_custom_face', 'fetch_custom_face_detail', 'delete_custom_face', 'modify_custom_face', 'move_custom_face_to_front']) {
+    for (const act of ['fetch_custom_face', 'fetch_custom_face_detail', 'delete_custom_face', 'modify_custom_face', 'move_custom_face_to_front',
+      'send_like', 'set_msg_emoji_like', 'get_msg_emoji_likes', 'get_group_reaction_summary',
+      'set_self_long_nick', 'set_qq_profile', 'set_qq_avatar', 'add_custom_face']) {
       const r = await post({ action: act })
       ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
     }

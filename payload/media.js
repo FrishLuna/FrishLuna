@@ -1374,6 +1374,78 @@
     })
   }
 
+  /* 新增收藏表情：ImgStore.BDHExpressionRoam 申请凭证 → Highway cmdId 9 + emojiId extend。
+     两段缺一不成；serviceTicket 只认申请回来的 token，session.sig 顶不上。 */
+  API.addCustomFace = function (a) {
+    a = a || {}
+    var bytes = null
+    if (a.base64) {
+      try { bytes = Buffer.from(String(a.base64), 'base64') } catch (e) { bytes = null }
+    } else {
+      var p = String(a.path || a.file || '')
+      if (!p) return Promise.reject(new Error('缺少图片路径'))
+      if (!fs.existsSync(p)) return Promise.reject(new Error('图片不存在：' + p))
+      bytes = fs.readFileSync(p)
+    }
+    if (!bytes || !bytes.length) return Promise.reject(new Error('图片是空文件'))
+    if (bytes.length > 2 * 1024 * 1024) return Promise.reject(new Error('收藏表情不能超过 2MB，请压缩后重试'))
+    var md5 = crypto.createHash('md5').update(bytes).digest()
+    var md5Hex = md5.toString('hex').toUpperCase()
+    return selfUin().then(function (uin) {
+      var emojiId = String(uin) + '_0_0_0_' + md5Hex + '_0_0'
+      var inner = cat(
+        fUInt(1, 0), fUInt(2, Number(uin)), fUInt(3, 0), fBytes(4, md5), fUInt(5, bytes.length),
+        fUInt(7, 2), fUInt(8, 0), fUInt(9, 1), fStr(13, '1.0.0'), fUInt(16, 1)
+      )
+      var tail = cat(fBytes(1, cat(fUInt(1, 0), fUInt(2, 0), fStr(3, '0'))), fUInt(2, 1))
+      var reqBody = cat(fUInt(1, 3), fUInt(2, 1), fBytes(3, inner), fUInt(7, 9), fBytes(1001, tail))
+      return sso('ImgStore.BDHExpressionRoam', reqBody, { buffer: true }).then(function (rsp) {
+        var env = decode(rsp)
+        var innerRsp = first(env, 3) ? decode(first(env, 3)) : null
+        var token = innerRsp ? first(innerRsp, 8) : null
+        if (!token) throw new Error('表情上传申请没拿到凭证，请稍后再试')
+        return highwaySession().then(function (sess) {
+          return putAll(sess, {
+            uin: String(uin),
+            cmdId: 9,
+            bytes: bytes,
+            md5Hex: md5Hex,
+            extend: fBytes(1, Buffer.from(emojiId, 'utf8')),
+            ticket: Buffer.from(toArr(token))
+          }, { refresh: highwaySession }).then(function (out) {
+            return { emoji_id: emojiId, size: bytes.length, puts: out.puts }
+          })
+        })
+      })
+    })
+  }
+
+  /* 个人头像：同一条 Highway 上传，cmdId 90，extend 为空（群头像那套 extend 不能复用）。
+     base64 直传字节，省掉落盘再读。 */
+  API.setAvatar = function (a) {
+    a = a || {}
+    var bytes = null
+    if (a.base64) {
+      try { bytes = Buffer.from(String(a.base64), 'base64') } catch (e) { bytes = null }
+    } else {
+      var p = String(a.path || a.file || '')
+      if (!p) return Promise.reject(new Error('缺少图片路径'))
+      if (!fs.existsSync(p)) return Promise.reject(new Error('图片不存在：' + p))
+      bytes = fs.readFileSync(p)
+    }
+    if (!bytes || !bytes.length) return Promise.reject(new Error('图片是空文件'))
+    if (bytes.length > 5 * 1024 * 1024) return Promise.reject(new Error('头像不能超过 5MB，请压缩后重试'))
+    var md5Hex = crypto.createHash('md5').update(bytes).digest('hex')
+    return Promise.all([selfUin(), highwaySession()]).then(function (r) {
+      var uin = String(r[0]); var sess = r[1]
+      return putAll(sess, {
+        uin: uin, cmdId: 90, bytes: bytes, md5Hex: md5Hex, extend: Buffer.alloc(0), ticket: sess.sig
+      }, { refresh: highwaySession }).then(function (out) {
+        return { size: bytes.length, puts: out.puts, md5: md5Hex }
+      })
+    })
+  }
+
   /* 裸元素发送口：给需要原生元素（如合并转发 richMsg35）的协议层用。
      elems 是已经编好的 elem 字节数组（每个单独一个 field 2），走和图片/视频同一条
      MessageSvc.PbSendMsg 通道。别用内核 sendMsg —— 那套对富元素有白名单。 */

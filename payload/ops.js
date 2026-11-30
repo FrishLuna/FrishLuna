@@ -20,6 +20,8 @@
     { group: 'group', name: 'albumMain', desc: '群相册主页' },
     { group: 'touch', name: 'poke', desc: '戳一戳' },
     { group: 'touch', name: 'like', desc: '名片赞' },
+    { group: 'touch', name: 'setAvatar', desc: '换个人头像' },
+    { group: 'msg', name: 'addCustomFace', desc: '添加收藏表情' },
     { group: 'group', name: 'groupList', desc: '群列表' },
     { group: 'group', name: 'groupMembers', desc: '群成员' },
     { group: 'group', name: 'groupMute', desc: '单人禁言' },
@@ -439,6 +441,19 @@
     return m.sendVideo(a || {})
   }
 
+  /* 换个人头像：上传在 media.js（Highway cmdId 90，extend 空），这里只做转发 */
+  OPS.setAvatar = function (a) {
+    var m = globalThis.__fl_media
+    if (!m || typeof m.setAvatar !== 'function') throw new Error('头像上传组件未就绪，请重新连接 QQ 后重试')
+    return m.setAvatar(a || {})
+  }
+
+  /* 添加收藏表情：申请凭证 + Highway cmdId 9 两段都在 media.js，这里只做转发 */
+  OPS.addCustomFace = function (a) {
+    var m = globalThis.__fl_media
+    if (!m || typeof m.addCustomFace !== 'function') throw new Error('表情上传组件未就绪，请重新连接 QQ 后重试')
+    return m.addCustomFace(a || {})
+  }
   /* 群文件上传（0x6D6_0 申请 → Highway cmdId 71 → 0x6D9_4 publish） */
   OPS.uploadFile = function (a) {
     var m = globalThis.__fl_media

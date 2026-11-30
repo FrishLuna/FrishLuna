@@ -253,6 +253,34 @@ function translate (action, params) {
           peerUid: (p.message_type === 'group' || p.group_id !== undefined) ? '' : (buildPeer(p).peerUid || '')
         }
       }
+    /* 换群头像：上传通道 cmdId 3000，extend 带群号（需群主/管理员） */
+    case 'set_group_avatar':
+      return {
+        name: 'setGroupAvatar',
+        args: {
+          group: p.group_id,
+          path: String(p.file ?? p.path ?? '')
+        }
+      }
+    /* 添加收藏表情：凭证申请 + Highway cmdId 9 两段都在 payload */
+    case 'add_custom_face':
+      return {
+        name: 'addCustomFace',
+        args: {
+          path: String(p.file ?? p.path ?? ''),
+          base64: String(p.base64 ?? '')
+        }
+      }
+    /* 换个人头像：同一条上传通道 cmdId 90，extend 为空；base64 直传字节 */
+    case 'set_qq_avatar':
+    case 'set_avatar':
+      return {
+        name: 'setAvatar',
+        args: {
+          path: String(p.file ?? p.path ?? ''),
+          base64: String(p.base64 ?? '')
+        }
+      }
     /* 群文件上传：0x6D6_0 申请 → Highway cmdId 71 直传 → 0x6D9_4 publish（三段式） */
     case 'upload_group_file':
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 已在禁止发送名单中，消息未发送`)
