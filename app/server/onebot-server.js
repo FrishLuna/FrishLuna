@@ -305,6 +305,115 @@ export function parseRobotAddOption (bodyHex) {
   }
 }
 
+/* 自定义表情（收藏表情）。列表/删除走 Faceroam.OpReq 裸包，改备注/排序走 0x902e/0x902f OIDB。
+   emoji_id 形如 `<uin>_0_0_0_<32位大写MD5>_0_0`，md5 取第 5 段（index 4）。 */
+const FACE_CLIENT_VERSION = '10.0.26200'
+const FACE_LIST_QQ_VERSION = '9.9.28-46928'
+const FACE_BUILD_VERSION = '9.9.26'
+
+export function md5FromEmojiId (emojiId) {
+  const md5 = String(emojiId || '').split('_')[4]
+  if (!md5 || md5.length !== 32 || !/^[0-9a-fA-F]{32}$/.test(md5)) {
+    throw new Error(`emoji_id 格式不对（取不到 md5）：${emojiId}`)
+  }
+  return md5.toUpperCase()
+}
+
+/* Faceroam.OpReq inner（f1 客户端环境）。列表带 qqVersion、删除不带——wire dump 里两者 inner 差 14 字节。 */
+function faceInner (withQqVersion) {
+  const inner = []
+  flash.pv(inner, 1, 1, true)
+  flash.ps(inner, 2, FACE_CLIENT_VERSION, true)
+  if (withQqVersion) flash.ps(inner, 3, FACE_LIST_QQ_VERSION, true)
+  return Buffer.from(inner)
+}
+
+/* 列表请求：{1:inner, 2:uin, 3:1, 6:1} */
+export function customFaceListHex (uin) {
+  const out = []
+  flash.pb(out, 1, faceInner(true), true)
+  flash.pv(out, 2, num(uin), true)
+  flash.pv(out, 3, 1, true)
+  flash.pv(out, 6, 1, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 删除请求：{1:inner, 2:uin, 3:2, 5:{1:emojiId}} */
+export function customFaceDeleteHex (uin, emojiId) {
+  const body = []
+  flash.ps(body, 1, String(emojiId), true)
+  const out = []
+  flash.pb(out, 1, faceInner(false), true)
+  flash.pv(out, 2, num(uin), true)
+  flash.pv(out, 3, 2, true)
+  flash.pb(out, 5, Buffer.from(body), true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 列表回包：{1:retCode, 2:message, 4:item{1:faceIds repeated, 4:totalCount}} */
+export function parseCustomFaceList (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const ret = top.num(1)
+  if (ret) throw new Error(`读取收藏表情失败（${ret}）：${top.str(2)}`)
+  const itemBuf = top.f(4)
+  if (!itemBuf) return []
+  const item = flash.rd(itemBuf)
+  return item.all(1).map((b) => Buffer.from(b).toString('utf8'))
+}
+
+/* 改备注（0x902e_1 opType=3）：{1:1, 2:osVersion, 3:3, 5:{1:{1:emojiId,2:md5}, 2:desc}, 12:1} */
+export function customFaceModifyHex (emojiId, desc) {
+  const emoji = []
+  flash.ps(emoji, 1, String(emojiId), true)
+  flash.ps(emoji, 2, md5FromEmojiId(emojiId), true)
+  const entry = []
+  flash.pb(entry, 1, Buffer.from(emoji), true)
+  flash.ps(entry, 2, String(desc ?? ''), true)
+  const out = []
+  flash.pv(out, 1, 1, true)
+  flash.ps(out, 2, FACE_CLIENT_VERSION, true)
+  flash.pv(out, 3, 3, true)
+  flash.pb(out, 5, Buffer.from(entry), true)
+  flash.pv(out, 12, 1, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 移到最前 第1步（0x902f_1）：{1:{1:1024,2:osVersion,3:buildVersion}, 2:emojiId, 3:1} */
+export function customFaceOrderHex (emojiId) {
+  const env = []
+  flash.pv(env, 1, 1024, true)
+  flash.ps(env, 2, FACE_CLIENT_VERSION, true)
+  flash.ps(env, 3, FACE_BUILD_VERSION, true)
+  const out = []
+  flash.pb(out, 1, Buffer.from(env), true)
+  flash.ps(out, 2, String(emojiId), true)
+  flash.pv(out, 3, 1, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 移到最前 第2步（0x902e_1 opType=2）：{1:1, 2:osVersion, 3:2, 4:[repeated {1:emojiId,2:md5}]} */
+export function customFaceMoveHex (emojiIds) {
+  const out = []
+  flash.pv(out, 1, 1, true)
+  flash.ps(out, 2, FACE_CLIENT_VERSION, true)
+  flash.pv(out, 3, 2, true)
+  for (const id of emojiIds) {
+    const e = []
+    flash.ps(e, 1, String(id), true)
+    flash.ps(e, 2, md5FromEmojiId(id), true)
+    flash.pb(out, 4, Buffer.from(e), true)
+  }
+  return Buffer.from(out).toString('hex')
+}
+
+/* 0x902e/0x902f 回包：{1:retCode, 2:errMsg, 3:opType, 4:entries repeated}，失败抛错 */
+export function customFaceResultCheck (bodyHex) {
+  const d = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const ret = d.num(1)
+  if (ret) throw new Error(`收藏表情操作失败（${ret}）：${d.str(2)}`)
+  return true
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -803,6 +912,65 @@ async function handleActionInner (action, params, echo) {
       if (!d) return base('failed', 1404, null, `群 ${params.group_id} 未返回加群选项`)
       if (d.result) return base('failed', 1500, null, `读取失败 result=${d.result}`)
       return base('ok', 0, { robot_member_switch: d.robot_member_switch, robot_member_examine: d.robot_member_examine }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 收藏表情：列表/删除走 Faceroam.OpReq 裸包；改备注/移到最前走 0x902e/0x902f OIDB（uinForm）。 */
+  if (action === 'fetch_custom_face' || action === 'fetch_custom_face_detail' ||
+      action === 'delete_custom_face' || action === 'modify_custom_face' || action === 'move_custom_face_to_front') {
+    const uin = String(kernel.getSelfId() || '')
+    if (!uin) return base('failed', 1404, null, '本号 uin 还没探到（QQ 刚启动时请稍候）')
+    const sso = async (cmd, hex) => {
+      const r = await kernel.call('sso_raw', { cmd, body_hex: hex }, 20000)
+      if (!r.ok) throw new Error(`${cmd} 通道失败：${r.err || r.msg}`)
+      const d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret
+      return String((d && d.rawHex) || '')
+    }
+    try {
+      if (action === 'fetch_custom_face' || action === 'fetch_custom_face_detail') {
+        const raw = await sso('Faceroam.OpReq', customFaceListHex(uin))
+        const ids = parseCustomFaceList(raw)
+        const count = Math.max(0, num(params.count) || 10)
+        const picked = ids.slice(0, count)
+        if (action === 'fetch_custom_face') {
+          const asId = String(params.return_type || 'url') === 'id'
+          const data = asId ? picked : picked.map((id) => `https://p.qpic.cn/qq_expression/${uin}/${id}/0`)
+          return base('ok', 0, data, '')
+        }
+        const details = picked.map((emojiId) => ({
+          emoji_id: emojiId,
+          resId: emojiId,
+          url: `https://p.qpic.cn/qq_expression/${uin}/${emojiId}/0`,
+          md5: md5FromEmojiId(emojiId),
+          desc: ''
+        }))
+        return base('ok', 0, details, '')
+      }
+      if (action === 'delete_custom_face') {
+        const emojiId = String(params.emoji_id ?? params.emojiId ?? '')
+        if (!emojiId) return base('failed', 1400, null, 'emoji_id 不能为空')
+        await sso('Faceroam.OpReq', customFaceDeleteHex(uin, emojiId))
+        return base('ok', 0, null, '')
+      }
+      if (action === 'modify_custom_face') {
+        const emojiId = String(params.emoji_id ?? params.emojiId ?? '')
+        if (!emojiId) return base('failed', 1400, null, 'emoji_id 不能为空')
+        const r = await flash.oidb(0x902e, 1, Buffer.from(customFaceModifyHex(emojiId, params.desc ?? ''), 'hex'), true)
+        customFaceResultCheck(r.toString('hex'))
+        return base('ok', 0, null, '')
+      }
+      /* move_custom_face_to_front：先读当前列表 → 0x902f 移动指令 → 0x902e opType=2 上传新顺序 */
+      const emojiId = String(params.emoji_id ?? params.emojiId ?? '')
+      if (!emojiId) return base('failed', 1400, null, 'emoji_id 不能为空')
+      const ids = parseCustomFaceList(await sso('Faceroam.OpReq', customFaceListHex(uin)))
+      const idx = ids.indexOf(emojiId)
+      if (idx < 0) return base('failed', 1404, null, `收藏里没有这个表情：${emojiId}`)
+      const reordered = ids.slice()
+      reordered.splice(idx, 1)
+      reordered.unshift(emojiId)
+      customFaceResultCheck((await flash.oidb(0x902f, 1, Buffer.from(customFaceOrderHex(emojiId), 'hex'), true)).toString('hex'))
+      customFaceResultCheck((await flash.oidb(0x902e, 1, Buffer.from(customFaceMoveHex(reordered), 'hex'), true)).toString('hex'))
+      return base('ok', 0, null, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 

@@ -251,6 +251,56 @@ console.log('[5] onebot-server HTTP/WS')
       const r = await post({ action: act, group_id: 0 })
       ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
     }
+
+    // 自定义表情：md5 提取 + 列表/删除/改备注/排序 wire + 回包解析
+    {
+      const MD5 = 'A'.repeat(32)
+      const emojiId = `10001_0_0_0_${MD5}_0_0`
+      ok(server.md5FromEmojiId(emojiId) === MD5, 'emoji_id 提取 md5（第5段大写）')
+      let threw = false
+      try { server.md5FromEmojiId('bad_id') } catch { threw = true }
+      ok(threw, 'emoji_id 格式错时抛错（非静默传空）')
+
+      // 列表请求：{1:inner{1:1,2:osVersion,3:qqVersion}, 2:uin, 3:1, 6:1}
+      const innerList = Buffer.from([...v(1, 1), ...s(2, '10.0.26200'), ...s(3, '9.9.28-46928')])
+      ok(server.customFaceListHex(10001) === Buffer.from([...m(1, innerList), ...v(2, 10001), ...v(3, 1), ...v(6, 1)]).toString('hex'),
+        '表情列表请求：inner 带 qqVersion + uin + f3/f6')
+      // 删除请求：{1:inner(不带3), 2:uin, 3:2, 5:{1:emojiId}}
+      const innerDel = Buffer.from([...v(1, 1), ...s(2, '10.0.26200')])
+      ok(server.customFaceDeleteHex(10001, emojiId) === Buffer.from([...m(1, innerDel), ...v(2, 10001), ...v(3, 2), ...m(5, Buffer.from(s(1, emojiId)))]).toString('hex'),
+        '表情删除请求：inner 不带 qqVersion + f3=2')
+      // 列表回包：{4:item{1:faceIds...}}
+      const listResp = Buffer.from(m(4, Buffer.from([...m(1, Buffer.from(emojiId)), ...m(1, Buffer.from('10001_0_0_0_' + 'B'.repeat(32) + '_0_0'))]))).toString('hex')
+      const ids = server.parseCustomFaceList(listResp)
+      ok(ids.length === 2 && ids[0] === emojiId, '表情列表回包解析：repeated faceIds')
+      let listThrew = false
+      try { server.parseCustomFaceList(Buffer.from(v(1, 7)).toString('hex')) } catch { listThrew = true }
+      ok(listThrew, '表情列表 retCode 非零抛错')
+
+      // 改备注：{1:1, 2:osVersion, 3:3, 5:{1:{1:emojiId,2:md5},2:desc}, 12:1}
+      const emojiSub = Buffer.from([...s(1, emojiId), ...s(2, MD5)])
+      const entrySub = Buffer.from([...m(1, emojiSub), ...s(2, 'nya')])
+      ok(server.customFaceModifyHex(emojiId, 'nya') === Buffer.from([...v(1, 1), ...s(2, '10.0.26200'), ...v(3, 3), ...m(5, entrySub), ...v(12, 1)]).toString('hex'),
+        '表情改备注：opType=3 + f12=1 + desc')
+      // 移到最前 第1步 0x902f：{1:env{1:1024,2:osVersion,3:buildVersion}, 2:emojiId, 3:1}
+      const envSub = Buffer.from([...v(1, 1024), ...s(2, '10.0.26200'), ...s(3, '9.9.26')])
+      ok(server.customFaceOrderHex(emojiId) === Buffer.from([...m(1, envSub), ...s(2, emojiId), ...v(3, 1)]).toString('hex'),
+        '表情移到最前 第1步：env + f3=1')
+      // 移到最前 第2步 0x902e opType=2：{1:1,2:osVersion,3:2,4:[...]}
+      const mv1 = Buffer.from([...s(1, emojiId), ...s(2, MD5)])
+      const mv2 = Buffer.from([...s(1, '10001_0_0_0_' + 'B'.repeat(32) + '_0_0'), ...s(2, 'B'.repeat(32))])
+      ok(server.customFaceMoveHex([emojiId, '10001_0_0_0_' + 'B'.repeat(32) + '_0_0']) ===
+        Buffer.from([...v(1, 1), ...s(2, '10.0.26200'), ...v(3, 2), ...m(4, mv1), ...m(4, mv2)]).toString('hex'),
+        '表情移到最前 第2步：opType=2 + repeated 新顺序')
+      ok(server.customFaceResultCheck(Buffer.from(v(3, 3)).toString('hex')) === true, '表情操作回包 retCode=0 通过')
+      let faceThrew = false
+      try { server.customFaceResultCheck(Buffer.from([...v(1, 5), ...s(2, 'err')]).toString('hex')) } catch { faceThrew = true }
+      ok(faceThrew, '表情操作 retCode 非零抛错')
+    }
+    for (const act of ['fetch_custom_face', 'fetch_custom_face_detail', 'delete_custom_face', 'modify_custom_face', 'move_custom_face_to_front']) {
+      const r = await post({ action: act })
+      ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
+    }
   }
 
   // 正向 WS：握手 + 发 action + 收应答
