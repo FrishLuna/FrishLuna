@@ -415,6 +415,130 @@ export function customFaceResultCheck (bodyHex) {
   return true
 }
 
+/* ================= 互动（点赞 / 贴表情 / 精华 / 表情点赞名单） ================= */
+
+/* 资料卡点赞 0x7E5_104：f11=目标 uid（服务端拒 uin 形式）、f12=71（资料卡入口固定）、f13=次数 */
+export function likeBodyHex (uid, times) {
+  const n = Math.max(1, Math.min(20, num(times) || 1))
+  const out = []
+  flash.ps(out, 11, String(uid ?? ''), true)
+  flash.pv(out, 12, 71, true)
+  flash.pv(out, 13, n, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 群消息贴表情 0x9082（sub 1 贴 / 2 撤）：f2=群号, f3=seq, f4=表情, f5=类型, f6/f7=false。
+   1~3 位纯数字 = QQ 表情短号（type=1）；更长 = unicode 码点（type=2）。 */
+export function reactionBodyHex (group, seq, code, type) {
+  const text = String(code ?? '')
+  const t = Number(type) === 2 || (type == null && text.length > 3) ? 2 : 1
+  const out = []
+  flash.pv(out, 2, num(group), true)
+  flash.pv(out, 3, num(seq) >>> 0, true)
+  flash.ps(out, 4, text, true)
+  flash.pv(out, 5, t, true)
+  flash.pv(out, 6, 0, true)
+  flash.pv(out, 7, 0, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 群精华 0xEAC（sub 1 设 / 2 撤）：f1=群号, f2=seq, f3=random（原消息 wire random，服务端据此定位） */
+export function essenceBodyHex (group, seq, random) {
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pv(out, 2, num(seq) >>> 0, true)
+  flash.pv(out, 3, num(random) >>> 0, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 表情点赞名单 0x9083_1 请求：f2=群号, f3=seq, f4=类型, f5=表情, f6=翻页 cookie, f8=条数 */
+export function emojiLikesReqHex (group, seq, emojiId, emojiType, cookie, count) {
+  const out = []
+  flash.pv(out, 2, num(group), true)
+  flash.pv(out, 3, num(seq) >>> 0, true)
+  flash.pv(out, 4, num(emojiType) || 1, true)
+  flash.ps(out, 5, String(emojiId ?? ''), true)
+  flash.ps(out, 6, String(cookie ?? ''), true)
+  flash.pv(out, 8, num(count) || 10, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 回包：{1:[{1:uin,2:nick,3:headUrl}], 2:cookie, 3:isLast, 4:isFirst} */
+export function parseEmojiLikes (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const users = top.all(1).map((b) => {
+    const u = flash.rd(b)
+    return { user_id: Number(u.f(1) || 0n), nickname: u.str(2) }
+  }).filter((u) => u.user_id > 0)
+  return { users, cookie: top.str(2), is_last: !!top.num(3), is_first: !!top.num(4) }
+}
+
+/* 消息上已贴表情的汇总 0x9084_1 请求：f2=群号, f3=seq，其余字段照客户端原样带空值 */
+export function reactionSummaryReqHex (group, seq) {
+  const out = []
+  flash.pv(out, 2, num(group), true)
+  flash.pv(out, 3, num(seq) >>> 0, true)
+  flash.ps(out, 4, '', true)
+  flash.pv(out, 5, 0, true)
+  flash.pb(out, 6, Buffer.alloc(0), true)
+  flash.pv(out, 8, 0, true)
+  flash.pv(out, 12, 1, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 回包：{2:[{1:末次时间,2:数量,3:类型,4:表情}]}，数量 0 的是表情目录尾巴，跳过 */
+export function parseReactionSummary (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  return top.all(2).map((b) => {
+    const e = flash.rd(b)
+    return {
+      emoji_id: e.str(4),
+      emoji_type: e.num(3),
+      count: e.num(2),
+      last_reaction_time: Number(e.f(1) || 0n)
+    }
+  }).filter((e) => e.count > 0)
+}
+
+/* 资料写入 0x112A_2。
+   签名：{1:uin, 2:{1:102, 2:longNick}}；
+   昵称/个人说明/性别：{1:uin, 2:[{1:fieldId,2:值}], 3:[{1:fieldId,2:值}]}
+   fieldId — 昵称 20002 / 个人说明 102 / 性别 20009。 */
+export function selfLongNickHex (uin, longNick) {
+  const p = []
+  flash.pv(p, 1, 102, true)
+  flash.ps(p, 2, String(longNick ?? ''), true)
+  const out = []
+  flash.pv(out, 1, num(uin), true)
+  flash.pb(out, 2, Buffer.from(p), true)
+  return Buffer.from(out).toString('hex')
+}
+
+export function setProfileHex (uin, opts = {}) {
+  const { nickname, personalNote, sex } = opts
+  const out = []
+  flash.pv(out, 1, num(uin), true)
+  if (nickname !== undefined) {
+    const p = []
+    flash.pv(p, 1, 20002, true)
+    flash.ps(p, 2, String(nickname), true)
+    flash.pb(out, 2, Buffer.from(p), true)
+  }
+  if (personalNote !== undefined) {
+    const p = []
+    flash.pv(p, 1, 102, true)
+    flash.ps(p, 2, String(personalNote), true)
+    flash.pb(out, 2, Buffer.from(p), true)
+  }
+  if (sex !== undefined) {
+    const p = []
+    flash.pv(p, 1, 20009, true)
+    flash.pv(p, 2, num(sex), true)
+    flash.pb(out, 3, Buffer.from(p), true)
+  }
+  return Buffer.from(out).toString('hex')
+}
+
 function qqOf (uid, uin) {
   const direct = num(uin)
   if (direct > 0) return direct
@@ -979,6 +1103,104 @@ async function handleActionInner (action, params, echo) {
       reordered.unshift(emojiId)
       customFaceResultCheck((await flash.oidb(0x902f, 1, Buffer.from(customFaceOrderHex(emojiId), 'hex'), true)).toString('hex'))
       customFaceResultCheck((await flash.oidb(0x902e, 1, Buffer.from(customFaceMoveHex(reordered), 'hex'), true)).toString('hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* ================= P14：互动（点赞 / 贴表情 / 表情名单 / 资料写入） ================= */
+
+  /* OneBot message_id → 群号 / 消息序号 / wire random。
+     贴表情只认 seq；精华要 seq+random（payload 侧自己回读，见 ops.js essenceParam）。 */
+  async function locateGroupMsg (mid) {
+    const kid = msgid.toKernelId(mid)
+    if (!kid) throw new Error(`message_id ${mid} 不在本机映射表里（先拉一次历史或重新获取消息）`)
+    const meta = msgid.metaOf(mid)
+    const gid = num(meta && meta.peer)
+    if (!gid || num(meta && meta.chatType) !== 2) throw new Error(`message_id ${mid} 不属于群消息，无法定位`)
+    const r = await kernel.call('get_group_msg_history', { group_id: gid, count: 50 }, 15000)
+    if (!r.ok) throw new Error(`读取群 ${gid} 历史失败：${r.err || r.msg}`)
+    let d = r.ret
+    if (typeof d === 'string') { try { d = JSON.parse(d) } catch { d = null } }
+    const hit = arrOf(d).find((m) => String(m.msgId ?? '') === String(kid))
+    if (!hit) throw new Error(`群 ${gid} 最近 50 条里找不到这条消息，取不到消息序号`)
+    return { group: gid, seq: num(hit.msgSeq), random: num(hit.msgRandom) }
+  }
+
+  /* 资料卡点赞：先走会话方法，失败再按 uid 直发 0x7E5_104（服务端只认 uid 形式）。 */
+  if (action === 'send_like') {
+    const qq = num(params.user_id)
+    if (!qq) return base('failed', 1400, null, '缺少 user_id')
+    try {
+      const r = await kernel.call('send_like', { user_id: qq, times: params.times }, 15000)
+      if (r.ok) return base('ok', 0, null, '')
+      const m = resolveUid(qq)
+      const uid = m && m.ok ? String(m.uid || '') : ''
+      if (!uid) return base('failed', 1404, null, `查不到 ${qq} 的账号标识，点赞未执行`)
+      await flash.oidb(0x7e5, 104, Buffer.from(likeBodyHex(uid, params.times), 'hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群消息贴表情：贴优先内核方法，撤销与兜底都走 0x9082（sub 1 贴 / 2 撤）。 */
+  if (action === 'set_msg_emoji_like' || action === 'set_group_reaction') {
+    const code = String(params.emoji_id ?? params.code ?? params.reaction_id ?? '')
+    const isSet = params.set === undefined ? true : !!params.set
+    if (!code) return base('failed', 1400, null, '缺少 emoji_id')
+    if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
+    try {
+      if (isSet) {
+        const r = await kernel.call('set_msg_emoji_like', { message_id: params.message_id, emoji_id: code, set: true }, 20000)
+        if (r.ok) return base('ok', 0, null, '')
+      }
+      const loc = await locateGroupMsg(params.message_id)
+      await flash.oidb(0x9082, isSet ? 1 : 2, Buffer.from(reactionBodyHex(loc.group, loc.seq, code, params.emoji_type), 'hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 表情点赞名单（谁贴了这个表情）0x9083_1 */
+  if (action === 'get_msg_emoji_likes' || action === 'get_group_msg_emoji_likes') {
+    if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
+    try {
+      const loc = await locateGroupMsg(params.message_id)
+      const hex = emojiLikesReqHex(loc.group, loc.seq, params.emoji_id, params.emoji_type, params.cookie, params.count)
+      const raw = await flash.oidb(0x9083, 1, Buffer.from(hex, 'hex'))
+      return base('ok', 0, parseEmojiLikes(raw.toString('hex')), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 一条消息上已贴了哪些表情 0x9084_1 */
+  if (action === 'get_group_reaction_summary') {
+    if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
+    try {
+      const loc = await locateGroupMsg(params.message_id)
+      const raw = await flash.oidb(0x9084, 1, Buffer.from(reactionSummaryReqHex(loc.group, loc.seq), 'hex'))
+      return base('ok', 0, parseReactionSummary(raw.toString('hex')), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 资料写入 0x112A_2：签名（tag 102）、昵称（20002）、个人说明（102）、性别（20009） */
+  if (action === 'set_self_long_nick' || action === 'set_qq_profile') {
+    const uin = String(kernel.getSelfId() || '')
+    if (!uin) return base('failed', 1404, null, '本号 uin 还没探到（QQ 刚启动时请稍候）')
+    try {
+      if (action === 'set_self_long_nick') {
+        const nick = params.longNick ?? params.long_nick
+        if (nick === undefined) return base('failed', 1400, null, '缺少 longNick')
+        await flash.oidb(0x112a, 2, Buffer.from(selfLongNickHex(uin, nick), 'hex'))
+        return base('ok', 0, null, '')
+      }
+      const note = params.personal_note ?? params.personalNote
+      if (params.nickname === undefined && note === undefined && params.sex === undefined) {
+        return base('failed', 1400, null, '昵称 / 个人说明 / 性别 至少给一个')
+      }
+      let sex
+      if (params.sex !== undefined) {
+        const raw = params.sex
+        sex = raw === 'male' ? 0 : (raw === 'female' ? 1 : num(raw))
+      }
+      const hex = setProfileHex(uin, { nickname: params.nickname, personalNote: note, sex })
+      await flash.oidb(0x112a, 2, Buffer.from(hex, 'hex'))
       return base('ok', 0, null, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }

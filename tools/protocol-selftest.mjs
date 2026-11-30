@@ -297,6 +297,54 @@ console.log('[5] onebot-server HTTP/WS')
       try { server.customFaceResultCheck(Buffer.from([...v(1, 5), ...s(2, 'err')]).toString('hex')) } catch { faceThrew = true }
       ok(faceThrew, '表情操作 retCode 非零抛错')
     }
+    // 互动（点赞 / 贴表情 / 精华 / 表情名单 / 资料写入）
+    {
+      ok(server.likeBodyHex('u_TESTUID', 10) === Buffer.from([...s(11, 'u_TESTUID'), ...v(12, 71), ...v(13, 10)]).toString('hex'),
+        '点赞请求：uid + f12=71 + f13=次数')
+      ok(server.likeBodyHex('u_TESTUID', 999) === Buffer.from([...s(11, 'u_TESTUID'), ...v(12, 71), ...v(13, 20)]).toString('hex'),
+        '点赞次数封顶 20')
+      ok(server.likeBodyHex('u_TESTUID', 0) === Buffer.from([...s(11, 'u_TESTUID'), ...v(12, 71), ...v(13, 1)]).toString('hex'),
+        '点赞次数缺省补 1')
+
+      ok(server.reactionBodyHex(537099973, 12345, '76', null) ===
+        Buffer.from([...v(2, 537099973), ...v(3, 12345), ...s(4, '76'), ...v(5, 1), ...v(6, 0), ...v(7, 0)]).toString('hex'),
+        '贴表情：短号 type=1')
+      ok(server.reactionBodyHex(537099973, 12345, '128077', null) ===
+        Buffer.from([...v(2, 537099973), ...v(3, 12345), ...s(4, '128077'), ...v(5, 2), ...v(6, 0), ...v(7, 0)]).toString('hex'),
+        '贴表情：长码点 type=2')
+
+      ok(server.essenceBodyHex(537099973, 12345, 987654) ===
+        Buffer.from([...v(1, 537099973), ...v(2, 12345), ...v(3, 987654)]).toString('hex'),
+        '精华请求：群号 + seq + random')
+
+      ok(server.emojiLikesReqHex(537099973, 12345, '76', 1, '', 10) ===
+        Buffer.from([...v(2, 537099973), ...v(3, 12345), ...v(4, 1), ...s(5, '76'), ...s(6, ''), ...v(8, 10)]).toString('hex'),
+        '表情名单请求：群号+seq+类型+表情+cookie+条数')
+
+      const u1 = Buffer.from([...v(1, 10001), ...s(2, '小明')])
+      const lr = server.parseEmojiLikes(Buffer.from([...m(1, u1), ...s(2, 'ck1'), ...v(3, 1), ...v(4, 1)]).toString('hex'))
+      ok(lr.users.length === 1 && lr.users[0].user_id === 10001 && lr.users[0].nickname === '小明', '表情名单回包：用户 uin/昵称')
+      ok(lr.cookie === 'ck1' && lr.is_last === true && lr.is_first === true, '表情名单回包：翻页 cookie 与首末页标记')
+
+      ok(server.reactionSummaryReqHex(537099973, 12345) ===
+        Buffer.from([...v(2, 537099973), ...v(3, 12345), ...s(4, ''), ...v(5, 0), ...m(6, Buffer.alloc(0)), ...v(8, 0), ...v(12, 1)]).toString('hex'),
+        '表情汇总请求：群号+seq+空表情位+f12=1')
+      const e1 = Buffer.from([...v(1, 1700000000), ...v(2, 3), ...v(3, 1), ...s(4, '76')])
+      const e2 = Buffer.from([...v(3, 1), ...s(4, '124')])
+      const sumry = server.parseReactionSummary(Buffer.from([...m(2, e1), ...m(2, e2)]).toString('hex'))
+      ok(sumry.length === 1 && sumry[0].emoji_id === '76' && sumry[0].count === 3, '表情汇总回包：有数量的保留、目录尾巴跳过')
+
+      const lnInner = Buffer.from([...v(1, 102), ...s(2, 'nya~')])
+      ok(server.selfLongNickHex(10001, 'nya~') === Buffer.from([...v(1, 10001), ...m(2, lnInner)]).toString('hex'),
+        '签名写入：uin + profile{tag=102}')
+      const pNick = Buffer.from([...v(1, 20002), ...s(2, '新昵称')])
+      const pNote = Buffer.from([...v(1, 102), ...s(2, '说明')])
+      const pSex = Buffer.from([...v(1, 20009), ...v(2, 1)])
+      ok(server.setProfileHex(10001, { nickname: '新昵称', personalNote: '说明', sex: 1 }) ===
+        Buffer.from([...v(1, 10001), ...m(2, pNick), ...m(2, pNote), ...m(3, pSex)]).toString('hex'),
+        '资料写入：昵称/个人说明/性别分表')
+      ok(server.setProfileHex(10001, {}) === Buffer.from(v(1, 10001)).toString('hex'), '资料写入：空参数只带 uin')
+    }
     for (const act of ['fetch_custom_face', 'fetch_custom_face_detail', 'delete_custom_face', 'modify_custom_face', 'move_custom_face_to_front']) {
       const r = await post({ action: act })
       ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
