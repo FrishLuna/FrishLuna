@@ -312,6 +312,22 @@ console.log('[5] onebot-server HTTP/WS')
       ok(server.reactionBodyHex(537099973, 12345, '128077', null) ===
         Buffer.from([...v(2, 537099973), ...v(3, 12345), ...s(4, '128077'), ...v(5, 2), ...v(6, 0), ...v(7, 0)]).toString('hex'),
         '贴表情：长码点 type=2')
+      ok(server.reactionBodyHex(537099973, 12345, '👍', null) ===
+        Buffer.from([...v(2, 537099973), ...v(3, 12345), ...s(4, '128077'), ...v(5, 2), ...v(6, 0), ...v(7, 0)]).toString('hex'),
+        '贴表情：emoji 字符归一为码点 type=2')
+
+      ok(server.normalizeEmojiCode('76') === '76' &&
+         server.normalizeEmojiCode('128077') === '128077' &&
+         server.normalizeEmojiCode(' 👍 ') === '128077' &&
+         server.normalizeEmojiCode('') === '' &&
+         server.normalizeEmojiCode('abc') === 'abc',
+        '表情码归一：数字原样 / emoji 字符转码点 / 空与非表情原样')
+
+      ok(server.filePathOf('file:///C:/imgs/a.png') === 'C:/imgs/a.png' &&
+         server.filePathOf('file://D:/x/b.jpg') === 'D:/x/b.jpg' &&
+         server.filePathOf('C:/imgs/a.png') === 'C:/imgs/a.png' &&
+         server.filePathOf('/home/u/a.png') === '/home/u/a.png',
+        'file:// 路径归一：Windows 盘符去斜杠 / Unix 不动')
 
       ok(server.essenceBodyHex(537099973, 12345, 987654) ===
         Buffer.from([...v(1, 537099973), ...v(2, 12345), ...v(3, 987654)]).toString('hex'),
