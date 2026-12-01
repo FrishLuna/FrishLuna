@@ -113,6 +113,22 @@ function num (v) {
   return Number.isFinite(n) ? n : 0
 }
 
+/* 表情码归一：纯数字原样；emoji 字符（👍）转 unicode 码点十进制串（贴表情 type=2 口径） */
+export function normalizeEmojiCode (code) {
+  const text = String(code ?? '').trim()
+  if (!text || /^\d+$/.test(text)) return text
+  const cp = [...text][0]
+  const n = cp ? cp.codePointAt(0) : 0
+  return n > 127 ? String(n) : text
+}
+
+/* file:///C:/x → C:/x（Windows 盘符前斜杠不去掉路径判定必失败） */
+export function filePathOf (p) {
+  let s = String(p ?? '').trim()
+  if (/^file:\/\//i.test(s)) s = s.slice(s.indexOf('://') + 3)
+  return s.replace(/^\/([A-Za-z]:)/, '$1')
+}
+
 /* CSRF 凭证响应：get_csrf_token 走 OneBot 标准字段 token，历史别名 get_csrf_tokens
    同时保留 bkn。抽出纯函数便于单测，凭证获取本身仍走 qzone.credentials。 */
 export function csrfData (action, c) {
@@ -430,7 +446,7 @@ export function likeBodyHex (uid, times) {
 /* 群消息贴表情 0x9082（sub 1 贴 / 2 撤）：f2=群号, f3=seq, f4=表情, f5=类型, f6/f7=false。
    1~3 位纯数字 = QQ 表情短号（type=1）；更长 = unicode 码点（type=2）。 */
 export function reactionBodyHex (group, seq, code, type) {
-  const text = String(code ?? '')
+  const text = normalizeEmojiCode(code)
   const t = Number(type) === 2 || (type == null && text.length > 3) ? 2 : 1
   const out = []
   flash.pv(out, 2, num(group), true)
@@ -1146,7 +1162,7 @@ async function handleActionInner (action, params, echo) {
 
   /* 群消息贴表情：贴优先内核方法，撤销与兜底都走 0x9082（sub 1 贴 / 2 撤）。 */
   if (action === 'set_msg_emoji_like' || action === 'set_group_reaction') {
-    const code = String(params.emoji_id ?? params.code ?? params.reaction_id ?? '')
+    const code = normalizeEmojiCode(params.emoji_id ?? params.code ?? params.reaction_id ?? '')
     const isSet = params.set === undefined ? true : !!params.set
     if (!code) return base('failed', 1400, null, '缺少 emoji_id')
     if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
@@ -1165,12 +1181,13 @@ async function handleActionInner (action, params, echo) {
   if (action === 'get_msg_emoji_likes' || action === 'get_group_msg_emoji_likes') {
     if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
     try {
+      const code = normalizeEmojiCode(params.emoji_id ?? params.reaction_id ?? '')
       const loc = await locateGroupMsg(params.message_id)
       /* 内核方法签名固定 7 参，比裸包稳；失败再退回 0x9083_1 */
       const kr = await kernel.call('emoji_likes_list', {
         group_id: loc.group,
         msgSeq: String(loc.seq),
-        emoji_id: params.emoji_id,
+        emoji_id: code,
         emoji_type: params.emoji_type,
         cookie: params.cookie,
         count: params.count
@@ -1180,7 +1197,7 @@ async function handleActionInner (action, params, echo) {
         try { kd = typeof kd === 'string' ? JSON.parse(kd) : kd } catch { kd = null }
         if (kd && Array.isArray(kd.users)) return base('ok', 0, kd, '')
       }
-      const hex = emojiLikesReqHex(loc.group, loc.seq, params.emoji_id, params.emoji_type, params.cookie, params.count)
+      const hex = emojiLikesReqHex(loc.group, loc.seq, code, params.emoji_type, params.cookie, params.count)
       const raw = await flash.oidb(0x9083, 1, Buffer.from(hex, 'hex'), !!params.uin_form)
       const out = parseEmojiLikes(raw.toString('hex'))
       if (params.debug) out._raw = raw.toString('hex').slice(0, 400)
@@ -1230,8 +1247,13 @@ async function handleActionInner (action, params, echo) {
       }
       let sex
       if (params.sex !== undefined) {
-        const raw = params.sex
-        sex = raw === 'male' ? 0 : (raw === 'female' ? 1 : num(raw))
+        const raw = String(params.sex).toLowerCase()
+        const idx = ['male', 'female', 'unknown'].indexOf(raw)
+        if (idx >= 0) sex = idx
+        else {
+          const n = Number(raw)
+          sex = Number.isFinite(n) ? n : 2
+        }
       }
       const hex = setProfileHex(uin, { nickname: params.nickname, personalNote: note, sex })
       await flash.oidb(0x112a, 2, Buffer.from(hex, 'hex'))
@@ -1248,7 +1270,7 @@ async function handleActionInner (action, params, echo) {
       if (file.startsWith('base64://')) { b64 = file.slice(9); file = '' } else if (/^https?:\/\//i.test(file)) {
         const d = await media.downloadFile({ url: file })
         file = d.file
-      } else if (file.startsWith('file://')) file = file.slice(7)
+      } else file = filePathOf(file)
       const r = await kernel.call('set_qq_avatar', b64 ? { base64: b64 } : { file }, 60000)
       if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
       let d = r.ret
@@ -1266,7 +1288,7 @@ async function handleActionInner (action, params, echo) {
       if (file.startsWith('base64://')) { b64 = file.slice(9); file = '' } else if (/^https?:\/\//i.test(file)) {
         const d = await media.downloadFile({ url: file })
         file = d.file
-      } else if (file.startsWith('file://')) file = file.slice(7)
+      } else file = filePathOf(file)
       const r = await kernel.call('add_custom_face', b64 ? { base64: b64 } : { file }, 120000)
       if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
       let d = r.ret

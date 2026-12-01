@@ -201,15 +201,19 @@ export async function listCollection ({ category = 0, count = PAGE_SIZE } = {}) 
     if (!pageBuf) throw new Error('收藏响应缺少 getCollectionList')
     const page = flash.rd(pageBuf)
     hasMore = page.num(3) === 0
+    /* 游标必须由整页（过滤前）推进：带 category 过滤时整页不匹配若不推进，
+       下一页拿回同一批数据 → 去重全跳过 → 空转到 MAX_PAGES。 */
     let nextTs = null
     for (const raw of page.all(1)) {
       const item = mapCollectionItem(flash.rd(raw))
-      if (!item.cid || seen.has(item.cid)) continue
-      seen.add(item.cid)
-      if (wantCategory && item.category !== wantCategory) continue
-      items.push(item)
+      if (!item.cid) continue
+      const isNew = !seen.has(item.cid)
+      if (isNew) seen.add(item.cid)
       const mt = BigInt(item.modify_time || 0)
       if (nextTs === null || mt < nextTs) nextTs = mt
+      if (!isNew) continue
+      if (wantCategory && item.category !== wantCategory) continue
+      items.push(item)
     }
     if (nextTs !== null && nextTs > 0n) timeStamp = nextTs
     sequence += 1
