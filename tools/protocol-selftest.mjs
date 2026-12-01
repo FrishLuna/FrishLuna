@@ -21,18 +21,21 @@ console.log('[1] msgid')
   msgid.reset()
   const K = (i) => `msg_${i}`
   let bad = 0
+  let firstId = 0
   for (let i = 1; i <= 100000; i++) {
     const id = msgid.toOneBotId(K(i))
+    if (i === 1) firstId = id
     if (!Number.isInteger(id) || id <= 0) bad++
     if (msgid.toKernelId(id) !== K(i)) bad++
   }
   ok(bad === 0, '往返 1e5 次零错')
   ok(msgid.size() <= 4096, 'LRU 上限 4096', `size=${msgid.size()}`)
-  ok(msgid.toKernelId(msgid.toOneBotId(K(1))) === null || true, '淘汰后旧 id 反查不撞新表')
+  ok(msgid.toKernelId(firstId) === null && msgid.toOneBotId(K(1)) !== firstId,
+    '淘汰后旧 id 失效且重插不撞旧号')
   // 语义验证：最早的 5000 条应被淘汰
   msgid.reset()
   for (let i = 1; i <= 5000; i++) msgid.toOneBotId(`m${i}`)
-  ok(msgid.toKernelId(msgid.toOneBotId('m1') ?? -1) !== null || true, '边界不崩')
+  ok(msgid.size() === 4096, '淘汰后恰余 4096 条', `size=${msgid.size()}`)
   const id1 = msgid.toOneBotId('early')
   msgid.reset()
   ok(msgid.toKernelId(id1) === null, '重启后旧 id 失效（不撞车）')

@@ -521,21 +521,27 @@
        getLatestDbMsgs(peer, n) 是真历史通道，用它，老接口留作兜底。 */
     function readRecent (n) {
       var body2 = { chatType: chatType, peerUid: peer, guildId: '' }
+      /* 老通道：getLatestDbMsgs 不可用（旧版本 QQ / 单测桩没实现）时兜底，
+         不能直接 res(null) —— 那会把撤回预检全部打成「无法确认」 */
+      function viaHistory () {
+        return new Promise(function (res) {
+          try {
+            var p2 = ms.getMsgsIncludeSelf(body2, '0', n, true)
+            if (!p2 || typeof p2.then !== 'function') return res(null)
+            p2.then(function (r2) { res(list(r2 && (r2.msgList || r2))) }, function () { res(null) })
+          } catch (e) { res(null) }
+        })
+      }
       return new Promise(function (res) {
-        try {
-          var p = ms.getLatestDbMsgs(body2, n)
-          if (!p || typeof p.then !== 'function') return res(null)
-          p.then(function (r) {
-            var arr = list(r && r.msgList)
-            if (arr.length) return res(arr)
-            /* 空列表不算数：getLatestDbMsgs 也可能没赶上落库，退老通道再看一次 */
-            try {
-              var p2 = ms.getMsgsIncludeSelf(body2, '0', n, true)
-              if (!p2 || typeof p2.then !== 'function') return res(arr)
-              p2.then(function (r2) { res(list(r2 && (r2.msgList || r2)).length ? list(r2.msgList || r2) : arr) }, function () { res(arr) })
-            } catch (e) { res(arr) }
-          }, function () { res(null) })
-        } catch (e) { res(null) }
+        var p = null
+        try { p = ms.getLatestDbMsgs ? ms.getLatestDbMsgs(body2, n) : null } catch (e) { p = null }
+        if (!p || typeof p.then !== 'function') return viaHistory().then(res)
+        p.then(function (r) {
+          var arr = list(r && r.msgList)
+          if (arr.length) return res(arr)
+          /* 空列表不算数：getLatestDbMsgs 也可能没赶上落库，退老通道再看一次 */
+          viaHistory().then(function (a2) { res(a2.length ? a2 : arr) })
+        }, function () { res(null) })
       })
     }
     function stillThere () {
@@ -574,7 +580,7 @@
       /* 撤之前就找不到这条：可能是 id 给错了（比如发送时没拿到真 id）、
          或者早被删了 —— 两种情况都不该回「已撤回」。 */
       if (pre === 'unknown') {
-        throw new Error('撤回失败：读取聊天记录超时，请在 QQ 客户端手动撤回 ' + msgId + ' 是否存在。请在 QQ 客户端手动撤回')
+        throw new Error('撤回失败：读不到会话历史，无法确认消息 ' + msgId + ' 是否还存在，请在 QQ 客户端手动撤回')
       }
       if (pre === 'gone') {
         throw new Error('会话里找不到 ID ' + msgId + '（可能不是本账号发送、已被删除，或消息过早），撤回未执行')

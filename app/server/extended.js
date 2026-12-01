@@ -129,7 +129,7 @@ async function resolveUid (qq) {
       if (hit && hit.uid) return String(hit.uid)
     }
   } catch {}
-  try { const u = uidmap.resolve(s); if (u) return String(u) } catch {}
+  try { const u = uidmap.resolve(s); if (u && u.ok) return String(u.uid) } catch {}
   throw new Error(`${s} 的成员标识（uid）未知的：请确认对方是好友，或让对方先发一条消息`)
 }
 

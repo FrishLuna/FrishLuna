@@ -72,6 +72,8 @@ function fakeMsgService (result) {
     generateMsgUniqueId (chatType, t) { return '7' + String(chatType) + String(t || 0).slice(-8) },
     /* 内核真实形状：getMsgsIncludeSelf(peer, msgId, count, includeSelf) → Promise<{msgList}> */
     getMsgsIncludeSelf () { return Promise.resolve({ msgList: store.msgs }) },
+    /* 内核真实形状：getLatestDbMsgs(peer, n) → Promise<{msgList}>（撤回预检首选通道） */
+    getLatestDbMsgs () { return Promise.resolve({ msgList: store.msgs }) },
     /* 内核真实形状：recallMsg(peer, [msgId]) —— 恒回 result:0（不真删，见 ops.js 注释） */
     recallMsg (...args) { recallCalls.push(args); return Promise.resolve({ result: 0 }) },
     /* 内核真实形状：sendMsg('0', peer, msgElements, new Map()) */
@@ -266,15 +268,16 @@ async function inboundSuite () {
   })
 
   /* 6. 超时上报 */
-  await test('B9 等不到 session 时上报 inbound-timeout（不静默）', async () => {
+  await test('B9 等不到 session 只警告不放弃（永不发 inbound-timeout）', async () => {
     const sb = loadPayload('payload/inbound.js', {
       __fl_inbound_max_tries: 1,
       __fl_session: { getMsgService: () => null, getRecentContactService: () => ({ getRecentContactListSync: () => ({}) }) }
     })
     await sleep(1300)
     const t = evts(sb, 'inbound-timeout').pop()
-    assert(t, '没有 inbound-timeout 事件')
-    assert(t.tries >= 2, 'tries 不对：' + t.tries)
+    assert(!t, '不该发 inbound-timeout（早放弃会让收消息能力永久丢失）')
+    const w = evts(sb, 'inbound-err').pop()
+    assert(w && /wait/.test(w.e), '超过 tries 上限应有一条未就绪警告：' + JSON.stringify(evts(sb, 'inbound-err')))
   })
 }
 
@@ -343,7 +346,7 @@ async function opsSuite () {
     try {
       await sb.__fl_ops.recall({ type: 'group', id: '1000000001', msgId: '7abc' })
     } catch (e) { err = String(e.message || e) }
-    assert(/没生效/.test(err), '应该报没生效，实际：' + err)
+    assert(/未生效/.test(err), '应该报未生效，实际：' + err)
     assert(ms.recallCalls.length === 1, '应该真的调过一次 recallMsg')
   })
 
@@ -354,22 +357,23 @@ async function opsSuite () {
       { msgId: '7abc', elements: [{ elementType: 1, textElement: { content: '测试' } }] },
       { msgId: '7zzz', elements: [{ elementType: 1, textElement: { content: '别人的消息' } }] }
     ]
-    /* 第一次回读还在（前置校验通过），撤完再回读只剩别人那条（不是空历史） */
+    /* 第一次回读还在（前置校验通过），撤完再回读只剩别人那条（不是空历史）。
+       撤回预检首选 getLatestDbMsgs，覆写要打在同一个通道上。 */
     let n = 0
-    ms.getMsgsIncludeSelf = () => Promise.resolve({
+    ms.getLatestDbMsgs = () => Promise.resolve({
       msgList: n++ === 0 ? ms.store.msgs : [ms.store.msgs[1]]
     })
     const r = await sb.__fl_ops.recall({ type: 'group', id: '1000000001', msgId: '7abc' })
     assert(/已撤回/.test(String(r)), '应该回已撤回，实际：' + r)
   })
 
-  await test('B2 OPS.send result=5 报「内核未接受」并失败', async () => {
+  await test('B2 OPS.send result=5 明确拒绝并失败', async () => {
     const ms = fakeMsgService({ result: 5, errMsg: 'session not ready' })
     const sb = loadPayload('payload/ops.js', { __fl_session: fakeSession(ms) })
     let err = null
     try { await sb.__fl_ops.send({ type: 'group', id: '1000000001', text: 'x' }) } catch (e) { err = e }
     assert(err, 'result=5 竟然当成功')
-    assert(/result=5/.test(err.message) && /内核未接受/.test(err.message), '错误文案不对：' + err.message)
+    assert(/QQ 拒绝了该操作/.test(err.message), '错误文案不对：' + err.message)
     assert(err.code === 5, 'code 没带出来')
   })
 
