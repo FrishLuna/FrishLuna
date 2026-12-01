@@ -373,8 +373,8 @@ export async function groupAnnounce ({ id, text }) {
   for (const act of NOTICE_ACTIONS) {
     try {
       await call(act, { group_id: gid, content: String(text) })
-      const ext = act.startsWith('_') ? '（扩展功能）' : ''
-      return { ok: true, msg: `公告已发布`, data: { action: act, extension: act.startsWith('_') } }
+      const ext = act.startsWith('_') ? '（私有扩展）' : ''
+      return { ok: true, msg: `公告已发布${ext}`, data: { action: act, extension: act.startsWith('_') } }
     } catch (e) {
       errs.push(`${act}: ${e.message}`)
       /* 只有「action 不存在」才值得试下一个；业务错误（没权限等）直接报 */

@@ -61,12 +61,6 @@
     attach(ms)
   }, 500)
 
-  function giveUp (lastErr) {
-    var msg = '等了 ' + Math.round(MAX_TRIES / 2) + ' 秒仍没拿到可用 msg service：' + (lastErr || '未知原因')
-    err('wait', msg)
-    emit({ evt: 'inbound-timeout', tries: tries, lastErr: String(lastErr || '') })
-  }
-
   function attach (ms) {
     if (IB.ready) return
     /* 重载防护：上一代监听器先摘（支持就摘干净），摘不掉也要让它闭嘴 ——
