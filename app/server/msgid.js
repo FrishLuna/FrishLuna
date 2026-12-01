@@ -1,3 +1,8 @@
+// 行为对齐 OneBot v11 规范
+// int32 message_id ↔ 内核 msgId 双向映射。
+// 口径：自增、不复用、禁随机数；LRU 4096 双向。
+// 持久化（P2）：每次新映射写一行 msgids，重启时从库里恢复最近 4096 条，
+// 自增号从库里 MAX(id) 接着发 —— 重启后旧 message_id 依然能撤回/回复。
 import * as store from './store.js'
 
 const LIMIT = 4096
@@ -11,13 +16,22 @@ let rev = new Map()
 let meta = new Map()
 let counter = 0
 let restored = false
+let volatile = false
+
+/** 测试口：纯内存模式，不读不写库（自测不得污染真实映射库） */
+export function setVolatile (v = true) {
+  volatile = !!v
+  if (volatile) restored = true
+}
 
 function lruTouch (m, k, v) {
   if (m.has(k)) m.delete(k)
   m.set(k, v)
   while (m.size > LIMIT) {
     const first = m.keys().next().value
+    const evicted = m.get(first)
     m.delete(first)
+    if (m === fwd) meta.delete(evicted)
   }
 }
 
@@ -37,6 +51,7 @@ function stripKey (key) {
 function restore () {
   if (restored) return
   restored = true
+  if (volatile) return
   try {
     counter = store.maxMsgIdId()
     for (const r of store.recentMsgIds(LIMIT).reverse()) {
@@ -61,6 +76,7 @@ export function toOneBotId (kernelMsgId, info) {
   const acct = info && info.account ? String(info.account) : ''
   const key = mkey(kernelMsgId, acct)
   if (info && (info.peer || info.chatType || acct)) {
+    if (meta.has(key)) meta.delete(key)
     meta.set(key, { peer: String(info.peer || ''), chatType: Number(info.chatType) || 1, account: acct })
     while (meta.size > LIMIT) meta.delete(meta.keys().next().value)
   }
@@ -68,10 +84,13 @@ export function toOneBotId (kernelMsgId, info) {
     const id = rev.get(key)
     lruTouch(fwd, id, key)
     lruTouch(rev, key, id)
+    if (meta.has(key)) lruTouch(meta, key, meta.get(key))
     return id
   }
-  /* 号由库分配（自增主键），保证重启后不回退、不撞号；库不可用时退回内存计数器 */
-  const dbId = store.putMsgId(key, info && info.peer, info && info.chatType, info && info.account)
+  /* 号由库分配（自增主键），保证重启后不回退、不撞号。
+     库写失败时走高位内存号段：不能从 1 往上数 —— 库恢复后下一次成功插入也会发 1，
+     两条消息就撞号了，旧 message_id 会指到别人的消息 */
+  const dbId = volatile ? 0 : store.putMsgId(key, info && info.peer, info && info.chatType, info && info.account)
   let id = Number(dbId) || 0
   if (!id) {
     if (counter < MEM_ID_BASE) counter = MEM_ID_BASE
@@ -98,6 +117,7 @@ export function toKernelId (onebotId) {
   if (v === undefined) return null
   lruTouch(fwd, key, v)
   lruTouch(rev, v, key)
+  if (meta.has(v)) lruTouch(meta, v, meta.get(v))
   return stripKey(v)
 }
 
@@ -127,5 +147,5 @@ export function reset () {
   rev = new Map()
   meta = new Map()
   counter = 0
-  restored = false
+  restored = volatile
 }
