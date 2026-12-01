@@ -6,6 +6,7 @@ import * as msgid from '../app/server/msgid.js'
 import * as uidmap from '../app/server/uidmap.js'
 import * as ob11 from '../app/server/protocol/onebot11.js'
 import * as kernel from '../app/server/kernel.js'
+import { pool } from '../app/server/accounts.js'
 import * as server from '../app/server/onebot-server.js'
 
 let pass = 0
@@ -16,6 +17,7 @@ function ok (cond, name, extra = '') {
 
 console.log('[1] msgid')
 {
+  msgid.setVolatile(true) // 纯内存：不读不写真实映射库
   msgid.reset()
   const K = (i) => `msg_${i}`
   let bad = 0
@@ -81,36 +83,43 @@ console.log('[4] kernel seq 配对与拦截')
 {
   const fake = new EventEmitter()
   fake.connected = true
+  const acct = pool.ensure(777)
+  acct.bridge.evtUp = true
+  acct.bridge.cmdUp = true
   const sent = []
-  fake.send = (o) => sent.push(o)
+  acct.bridge.send = (o) => { sent.push(o); return true }
+  acct.bridge.on('event', (ev) => fake.emit('event', ev))
   kernel._setTransport(fake)
   kernel.setBlockedGroups([999999999])
 
-  const three = ['A', 'B', 'C'].map((tag) => kernel.call('send_group_msg', { group_id: '777777777', message: [{ type: 'text', data: { text: tag } }] }, 3000)
+  const three = ['A', 'B', 'C'].map((tag) => kernel.callOn(777, 'send_group_msg', { group_id: '777777777', message: [{ type: 'text', data: { text: tag } }] }, 3000)
     .then((r) => ({ tag, ret: r.ret })))
   await new Promise((r) => setTimeout(r, 50))
   ok(sent.length === 3 && new Set(sent.map((s) => s.seq)).size === 3, '三个同名 op 各带独立 seq')
   // seq → 文本 tag 的真实映射（按发出时的参数推）
   const tagBySeq = new Map(sent.map((s) => [s.seq, s.args.message[0].data.text]))
   // 故意乱序回：C、A、B（按发出的顺序数组倒着拿）
-  for (const s of [...sent].reverse()) fake.emit('event', { evt: 'op-ok', name: 'send', seq: s.seq, ret: 'reply-for-' + tagBySeq.get(s.seq) })
+  for (const s of [...sent].reverse()) fake.emit('event', { evt: 'op-ok', name: s.name, seq: s.seq, ret: 'reply-for-' + tagBySeq.get(s.seq) })
   const rs = await Promise.all(three)
   // 严格断言：每个调用者拿到的回执必须是自己那个 tag（不串台）
   ok(rs.every((r) => r.ret === 'reply-for-' + r.tag), `乱序回执按 seq 正确配对（${rs.map((r) => r.tag + '=' + r.ret).join(', ')}）`)
 
-  const blocked = await kernel.call('send_group_msg', { group_id: 999999999, message: [{ type: 'text', data: { text: 'x' } }] }, 1000)
+  const blocked = await kernel.callOn(777, 'send_group_msg', { group_id: 999999999, message: [{ type: 'text', data: { text: 'x' } }] }, 1000)
   ok(blocked.ok === false && blocked.retcode === 1400 && sent.length === 3, 'blockedGroups 进内核前拦截（未产生新管道写）')
 
-  const offline = await kernel.call('get_status', {}, 1000)
+  const offline = await kernel.callOn(777, 'get_status', {}, 1000)
   // fake.connected 仍 true，所以这句应成功；断网语义在 onebot-server 测
   ok(offline.ok !== undefined, 'connected 状态下调用返回结果')
   const noConn = await new Promise((resolve) => {
-    fake.connected = false
-    kernel.call('get_status', {}, 1000).then(resolve)
+    acct.bridge.cmdUp = false
+    kernel.callOn(777, 'get_status', {}, 1000).then(resolve)
   })
   ok(noConn.ok === false && noConn.retcode === 1404, '断开时 1404 显式失败')
-  fake.connected = true
+  acct.bridge.cmdUp = true
+  pool.detachPid(777)
+  pool.accounts.delete(777)
   kernel.setBlockedGroups([])
+  kernel._setTransport(null)
 }
 
 console.log('[5] onebot-server HTTP/WS')
