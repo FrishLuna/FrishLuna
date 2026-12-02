@@ -264,6 +264,41 @@ console.log('[5] onebot-server HTTP/WS')
       ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
     }
 
+    // 群待办 / 陌生人状态 / 单向好友 wire（SL byte-oracle）
+    {
+      ok(server.todoBodyHex(537099973, 342552) === Buffer.from([...v(1, 537099973), ...v(2, 342552)]).toString('hex'),
+        '群待办 0xF90 wire：f1 群号 + f2 消息序号')
+      ok(server.todoListReqHex(537099973) === Buffer.from([...v(1, 537099973), ...v(2, 1)]).toString('hex'),
+        '待办列表 0x9474_0 wire：f2 flag=1 只要待办横幅')
+      // 回包：横幅 f3="seq_random"，f20 common{1:ui{3:text}, 3:createTime}；f4 已消失的整条剔除
+      const ui = [...s(3, '去签到')]
+      const common = [...m(1, Buffer.from(ui)), ...v(3, 1795920000)]
+      const banner = [...s(3, '342552_123'), ...m(20, Buffer.from(common))]
+      const deadBanner = [...v(4, 1), ...s(3, '1_2')]
+      const todos = server.parseTodoList(Buffer.from([...m(1, Buffer.from(banner)), ...m(1, Buffer.from(deadBanner))]).toString('hex'))
+      ok(todos.length === 1 && todos[0].seq === 342552 && todos[0].random === 123 && todos[0].text === '去签到' && todos[0].create_time === 1795920000,
+        '待办列表解析：来源标识拆 seq/random、isDisappear 剔除')
+      ok(server.strangerStatusReqHex(12345) === Buffer.from([...v(1, 12345), ...m(3, Buffer.from(v(1, 27372)))]).toString('hex'),
+        '陌生人状态 0xFE1_2 wire：f3 属性 key=27372')
+      // 回包按 key 找：entry {1:key, 2:value}；值 7 → status 70；值 2561 → status 10 / ext 2560
+      const entry = (key, val) => [...v(1, key), ...v(2, val)]
+      const props1 = Buffer.from(m(1, Buffer.from(entry(27372, 7))))
+      const st1 = server.parseStrangerStatus(Buffer.from(m(1, Buffer.from(m(2, props1)))).toString('hex'))
+      ok(st1.status === 70 && st1.ext_status === 0, '陌生人状态解析：≤10 值 ×10')
+      const props2 = Buffer.from(m(1, Buffer.from(entry(27372, 2561))))
+      const st2 = server.parseStrangerStatus(Buffer.from(m(1, Buffer.from(m(2, props2)))).toString('hex'))
+      ok(st2.status === 10 && st2.ext_status === 2560, '陌生人状态解析：扩展位 (v&0xff00)+(v>>16&0xff)')
+      const st3 = server.parseStrangerStatus(Buffer.alloc(0).toString('hex'))
+      ok(st3.status === null, '陌生人状态：无该属性回 null 不炸')
+      const jsonReq = JSON.stringify({ uint64_uin: '123456', uint64_top: 0, uint32_req_num: 99, bytes_cookies: '' })
+      ok(server.unidirectionalReqHex(123456) === Buffer.from(s(3, jsonReq)).toString('hex'),
+        '单向好友 0xE17_0 wire：f3 JSON（uin 字符串口径）')
+    }
+    for (const act of ['set_group_todo', 'complete_group_todo', 'cancel_group_todo', 'get_group_todo_list', 'get_stranger_status', 'get_unidirectional_friend_list', 'set_friend_category']) {
+      const r = await post({ action: act, group_id: 0 })
+      ok(!/暂不支持|未实现/.test(String(r.message || '')), `${act} 被识别（非未实现）`)
+    }
+
     // 自定义表情：md5 提取 + 列表/删除/改备注/排序 wire + 回包解析
     {
       const MD5 = 'A'.repeat(32)

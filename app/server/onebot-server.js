@@ -516,6 +516,101 @@ export function parseReactionSummary (bodyHex) {
   }).filter((e) => e.count > 0)
 }
 
+/* ================= 群待办 / 陌生人状态 / 单向好友 ================= */
+
+/* 群待办 0xF90（sub 1 设 / 2 完成 / 3 取消）：f1=群号, f2=消息序号(uint64) */
+export function todoBodyHex (group, seq) {
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pv(out, 2, Math.max(0, Math.floor(num(seq))), true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 群待办列表 0x9474_0 请求：f1=群号(uint64), f2=1（只要待办横幅） */
+export function todoListReqHex (group) {
+  const out = []
+  flash.pv(out, 1, num(group), true)
+  flash.pv(out, 2, 1, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 回包：f1 repeated 横幅。来源标识 f3 是 "seq_random" 文本，jump JSON（f20.2.3）里
+   还有同款一对，两处交叉校验防串（SL 口径）；旧版横幅 f12 只有文本。 */
+export function parseTodoList (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  return top.all(1).map((b) => {
+    const e = flash.rd(b)
+    if (e.num(4)) return null
+    let seq = 0
+    let random = 0
+    const m = /^([1-9]\d*)_(-?\d+)$/.exec(e.str(3))
+    if (m) { seq = Number(m[1]); random = Number(m[2]) }
+    const common = e.f(20) ? flash.rd(e.f(20)) : null
+    const jump = common && common.f(2) ? flash.rd(common.f(2)) : null
+    if (jump && jump.f(3)) {
+      try {
+        const j = JSON.parse(jump.str(3))
+        if (j && Number(j.seq) > 0) { seq = num(j.seq); random = num(j.random) }
+      } catch { /* jump 标识坏就信 f3 */ }
+    }
+    const text = common && common.f(1) ? flash.rd(common.f(1)).str(3) : (e.f(12) ? flash.rd(e.f(12)).str(2) : '')
+    if (!seq || !text) return null
+    return {
+      seq,
+      random,
+      text,
+      create_time: common ? Number(common.f(3) || 0n) : 0,
+      update_time: common ? Number(common.f(4) || 0n) : 0
+    }
+  }).filter(Boolean)
+}
+
+/* 陌生人在线状态 0xFE1_2（uinForm）：f1=uin, f3 repeated {1:属性key}；27372=在线状态位 */
+export function strangerStatusReqHex (uin) {
+  const out = []
+  flash.pv(out, 1, num(uin), true)
+  const k = []
+  flash.pv(k, 1, 27372, true)
+  flash.pb(out, 3, Buffer.from(k), true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 回包：f1 data{2: properties{1: entries[{1:key, 2:value}]}}，按 key 找不按位置。
+   状态位口径（SL unpackStatusWord）：值 ≤10 时 status=v*10；否则 status=10，
+   ext_status = (v & 0xff00) + ((v >> 16) & 0xff) */
+export function parseStrangerStatus (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const data = top.f(1) ? flash.rd(top.f(1)) : null
+  const props = data && data.f(2) ? flash.rd(data.f(2)) : null
+  const entry = props ? props.all(1).find((b) => flash.rd(b).num(1) === 27372) : null
+  if (!entry) return { status: null, ext_status: 0 }
+  const v = BigInt(flash.rd(entry).f(2) || 0n)
+  if (v <= 10n) return { status: Number(v) * 10, ext_status: 0 }
+  return { status: 10, ext_status: Number((v & 0xff00n) + ((v >> 16n) & 0xffn)) }
+}
+
+/* 单向好友（屏蔽名单）0xE17_0：非标准 wire 名；f3 = JSON 字符串（uin 用字符串口径） */
+export function unidirectionalReqHex (uin) {
+  const json = JSON.stringify({
+    uint64_uin: String(uin ?? ''),
+    uint64_top: 0,
+    uint32_req_num: 99,
+    bytes_cookies: ''
+  })
+  const out = []
+  flash.ps(out, 3, json, true)
+  return Buffer.from(out).toString('hex')
+}
+
+/* 回包：f4 = JSON 字符串，rpt_block_list 是名单 */
+export function parseUnidirectional (bodyHex) {
+  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
+  const json = top.str(4)
+  if (!json) throw new Error('单向好友名单返回为空')
+  const d = JSON.parse(json)
+  return { friends: Array.isArray(d.rpt_block_list) ? d.rpt_block_list : [] }
+}
+
 /* 资料写入 0x112A_2。
    签名：{1:uin, 2:{1:102, 2:longNick}}；
    昵称/个人说明/性别：{1:uin, 2:[{1:fieldId,2:值}], 3:[{1:fieldId,2:值}]}
@@ -1294,6 +1389,65 @@ async function handleActionInner (action, params, echo) {
       let d = r.ret
       try { d = typeof d === 'string' ? JSON.parse(d) : d } catch { /* 原样返回 */ }
       return base('ok', 0, d, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群待办三件套 0xF90_1/2/3：seq 直接给，或 message_id 由面板换算 */
+  if (action === 'set_group_todo' || action === 'complete_group_todo' || action === 'cancel_group_todo') {
+    try {
+      let seq = num(params.seq ?? params.msg_seq)
+      if (!seq && params.message_id) {
+        const loc = await locateGroupMsg(params.message_id)
+        seq = loc.seq
+      }
+      if (!seq) return base('failed', 1400, null, '需要 message_id 或 seq')
+      const sub = action === 'set_group_todo' ? 1 : (action === 'complete_group_todo' ? 2 : 3)
+      await flash.oidb(0xF90, sub, Buffer.from(todoBodyHex(params.group_id, seq), 'hex'))
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群当前待办横幅 0x9474_0 */
+  if (action === 'get_group_todo_list') {
+    if (!params.group_id) return base('failed', 1400, null, '缺少 group_id')
+    try {
+      const raw = await flash.oidb(0x9474, 0, Buffer.from(todoListReqHex(params.group_id), 'hex'))
+      return base('ok', 0, { group_id: num(params.group_id), todos: parseTodoList(raw.toString('hex')) }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 陌生人在线状态 0xFE1_2：status 是 0~100 在线等级，ext_status 扩展位 */
+  if (action === 'get_stranger_status') {
+    const uin = num(params.user_id)
+    if (!uin) return base('failed', 1400, null, '缺少 user_id')
+    try {
+      const raw = await flash.oidb(0xFE1, 2, Buffer.from(strangerStatusReqHex(uin), 'hex'), true)
+      return base('ok', 0, { user_id: uin, ...parseStrangerStatus(raw.toString('hex')) }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 单向好友（屏蔽名单）0xE17_0：wire 名非标准，必须显式覆盖 */
+  if (action === 'get_unidirectional_friend_list') {
+    try {
+      let uin = num(kernel.getSelfId())
+      if (!uin) {
+        const r = await kernel.call('get_login_info', {}, 8000)
+        if (r.ok) {
+          let j = null
+          try { j = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { j = null }
+          if (j && (j.uin || j.user_id)) uin = num(j.uin || j.user_id)
+        }
+      }
+      if (!uin) return base('failed', 1404, null, '尚未获取到当前登录账号信息（QQ 刚登录完成），请稍后重试')
+      const raw = await flash.oidb(0xE17, 0, Buffer.from(unidirectionalReqHex(uin), 'hex'), false, 'MQUpdateSvc_com_qq_ti.web.OidbSvc.0xe17_0')
+      return base('ok', 0, parseUnidirectional(raw.toString('hex')), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 好友移动分组 0x1255_0（2001002 幂等成功） */
+  if (action === 'set_friend_category') {
+    try {
+      return base('ok', 0, await extended.setFriendCategory(params.user_id, params.category_id ?? params.categoryId), '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
