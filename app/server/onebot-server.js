@@ -535,7 +535,8 @@ export function todoListReqHex (group) {
 }
 
 /* 回包：f1 repeated 横幅。来源标识 f3 是 "seq_random" 文本，jump JSON（f20.2.3）里
-   还有同款一对，两处交叉校验防串（SL 口径）；旧版横幅 f12 只有文本。 */
+   还有同款一对，两处对得上才收（SL 口径：不一致整条丢弃，防误挂错消息）；
+   旧版横幅 f12 只有文本。 */
 export function parseTodoList (bodyHex) {
   const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
   return top.all(1).map((b) => {
@@ -543,14 +544,20 @@ export function parseTodoList (bodyHex) {
     if (e.num(4)) return null
     let seq = 0
     let random = 0
+    let hasSrc = false
     const m = /^([1-9]\d*)_(-?\d+)$/.exec(e.str(3))
-    if (m) { seq = Number(m[1]); random = Number(m[2]) }
+    if (m) { seq = Number(m[1]); random = Number(m[2]); hasSrc = true }
     const common = e.f(20) ? flash.rd(e.f(20)) : null
     const jump = common && common.f(2) ? flash.rd(common.f(2)) : null
     if (jump && jump.f(3)) {
       try {
         const j = JSON.parse(jump.str(3))
-        if (j && Number(j.seq) > 0) { seq = num(j.seq); random = num(j.random) }
+        if (j && Number(j.seq) > 0) {
+          const js = num(j.seq)
+          const jr = num(j.random)
+          if (hasSrc && (js !== seq || jr !== random)) return null
+          if (!hasSrc) { seq = js; random = jr }
+        }
       } catch { /* jump 标识坏就信 f3 */ }
     }
     const text = common && common.f(1) ? flash.rd(common.f(1)).str(3) : (e.f(12) ? flash.rd(e.f(12)).str(2) : '')
