@@ -21,6 +21,13 @@ const evMid = (mid, ms) => ({ text: '哈哈', uin: '123456', senderUid: 'u_12345
 assert.equal(isDuplicate(evMid('m_aaa', 1795920830000), 1795920830000), false, '带 msgId 首条放行')
 assert.equal(isDuplicate(evMid('m_aaa', 1795920830100), 1795920830100), true, '同 msgId 重复上报仍丢弃')
 assert.equal(isDuplicate(evMid('m_bbb', 1795920830200), 1795920830200), false, '连发相同文本不同 msgId 放行')
+/* 混合链路：真管道带 msgId+msgSeq，伪内核回灌只带 msgSeq —— 同一条消息两份都得拦 */
+const evFull = (mid, seq, ms) => ({ text: '行吗', uin: '1000000001', senderUid: 'u_1000000001', at: ms, __pid: 68, msgId: mid, msgSeq: seq, chat: { type: 'group', id: '738897007' } })
+const evSeqOnly = (seq, ms) => ({ text: '行吗', uin: '1000000001', senderUid: 'u_1000000001', at: ms, __pid: 68, msgSeq: seq, chat: { type: 'group', id: '738897007' } })
+assert.equal(isDuplicate(evFull('m_eee', 88, 1795920840000), 1795920840000), false, '混合场景真管道首份放行')
+assert.equal(isDuplicate(evSeqOnly(88, 1795920840100), 1795920840100), true, '★只有 msgSeq 的回灌重复必须拦截')
+assert.equal(isDuplicate(evFull('m_fff', 89, 1795920840200), 1795920840200), false, '另一条真消息（不同 seq）仍放行')
+assert.equal(isDuplicate(evFull('m_eee', 88, 1795920840300), 1795920840300), true, '真管道自身的重复仍拦截')
 console.log('dedupe OK')
 
 // getSelfIdFor: 指名账号必须返回该账号 uin，不是全局单值
