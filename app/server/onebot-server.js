@@ -565,30 +565,6 @@ export function parseTodoList (bodyHex) {
   }).filter(Boolean)
 }
 
-/* 陌生人在线状态 0xFE1_2（uinForm）：f1=uin, f3 repeated {1:属性key}；27372=在线状态位 */
-export function strangerStatusReqHex (uin) {
-  const out = []
-  flash.pv(out, 1, num(uin), true)
-  const k = []
-  flash.pv(k, 1, 27372, true)
-  flash.pb(out, 3, Buffer.from(k), true)
-  return Buffer.from(out).toString('hex')
-}
-
-/* 回包：f1 data{2: properties{1: entries[{1:key, 2:value}]}}，按 key 找不按位置。
-   状态位口径（SL unpackStatusWord）：值 ≤10 时 status=v*10；否则 status=10，
-   ext_status = (v & 0xff00) + ((v >> 16) & 0xff) */
-export function parseStrangerStatus (bodyHex) {
-  const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
-  const data = top.f(1) ? flash.rd(top.f(1)) : null
-  const props = data && data.f(2) ? flash.rd(data.f(2)) : null
-  const entry = props ? props.all(1).find((b) => flash.rd(b).num(1) === 27372) : null
-  if (!entry) return { status: null, ext_status: 0 }
-  const v = BigInt(flash.rd(entry).f(2) || 0n)
-  if (v <= 10n) return { status: Number(v) * 10, ext_status: 0 }
-  return { status: 10, ext_status: Number((v & 0xff00n) + ((v >> 16n) & 0xffn)) }
-}
-
 /* 单向好友（屏蔽名单）0xE17_0：非标准 wire 名；f3 = JSON 字符串（uin 用字符串口径） */
 export function unidirectionalReqHex (uin) {
   const json = JSON.stringify({
@@ -1413,16 +1389,6 @@ async function handleActionInner (action, params, echo) {
     try {
       const raw = await flash.oidb(0x9474, 0, Buffer.from(todoListReqHex(params.group_id), 'hex'))
       return base('ok', 0, { group_id: num(params.group_id), todos: parseTodoList(raw.toString('hex')) }, '')
-    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
-  }
-
-  /* 陌生人在线状态 0xFE1_2：status 是 0~100 在线等级，ext_status 扩展位 */
-  if (action === 'get_stranger_status') {
-    const uin = num(params.user_id)
-    if (!uin) return base('failed', 1400, null, '缺少 user_id')
-    try {
-      const raw = await flash.oidb(0xFE1, 2, Buffer.from(strangerStatusReqHex(uin), 'hex'), true)
-      return base('ok', 0, { user_id: uin, ...parseStrangerStatus(raw.toString('hex')) }, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
