@@ -81,8 +81,8 @@ function rd (buf) {
 let flashSeq = 200
 function nextSeq () { return ++flashSeq }
 
-async function oidb (cmd, sub, bodyBuf, uinForm) {
-  const r = await kernel.call('oidb_raw', { cmd, sub, body_hex: bodyBuf.toString('hex'), uin_form: !!uinForm }, 20000)
+async function oidb (cmd, sub, bodyBuf, uinForm, wireName) {
+  const r = await kernel.call('oidb_raw', { cmd, sub, body_hex: bodyBuf.toString('hex'), uin_form: !!uinForm, wire_name: wireName || '' }, 20000)
   if (!r.ok) throw new Error(`OIDB 0x${cmd.toString(16)}_${sub} 通道失败：${r.err || r.msg}`)
   const d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret
   if (d.errCode) throw new Error(`OIDB 0x${cmd.toString(16)}_${sub} 服务端拒（${d.errCode}）：${d.errMsg || ''}`)

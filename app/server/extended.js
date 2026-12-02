@@ -503,6 +503,23 @@ export async function setInputStatus (userId, eventType) {
   return { user_id: Number(userId), event_type: Number(eventType) || 0 }
 }
 
+/** 好友移动分组（0x1255_0，uinForm）：{1:uid, 2:分组id}。
+ *  2001002 = 好友已在目标分组，按客户端口径当幂等成功。 */
+export async function setFriendCategory (userId, categoryId) {
+  const uid = await resolveUid(userId)
+  const cid = Math.max(0, Math.floor(Number(categoryId) || 0))
+  const b = cat(
+    (() => { const o = []; ps(o, 1, uid); pv(o, 2, cid, true); return Buffer.from(o) })()
+  )
+  const r = await kernel.call('oidb_raw', { cmd: 0x1255, sub: 0, body_hex: b.toString('hex'), uin_form: true, wire_name: '' }, 20000)
+  if (!r.ok) throw new Error('OIDB 0x1255_0 通道失败：' + (r.err || r.msg))
+  const d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret
+  if (d.errCode && Number(d.errCode) !== 2001002) {
+    throw new Error(`移动分组失败（${d.errCode}）：${d.errMsg || ''}`)
+  }
+  return { user_id: Number(userId), uid, category_id: cid }
+}
+
 /** 资料赞详情（0x7ED_12 他人 / 0x7ED_13 本号）：返回累计/今日赞与最近点赞人。
  *  field1 是 repeated string（uid 单元素）。 */
 export async function profileLike (userId, start, limit) {
