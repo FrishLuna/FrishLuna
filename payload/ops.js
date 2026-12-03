@@ -1575,6 +1575,7 @@
     ;(cats || []).forEach(function (c) {
       if (!c) return
       var cat = String(c.categroyName || c.categoryName || c.name || '')
+      var catId = Number(c.categoryId ?? c.categroyId ?? c.id) || 0
       var deep = c.buddyList || c.list || null
       if (Array.isArray(deep) && deep.length) {
         deep.forEach(function (b) {
@@ -1587,7 +1588,8 @@
             uin: String(b.uin || core.uin || ''),
             nick: String(core.nick || b.nick || ''),
             remark: String(core.remark || b.remark || ''),
-            category: cat
+            category: cat,
+            category_id: catId
           })
         })
         return
@@ -1595,7 +1597,7 @@
       var shallow = c.buddyUids || c.uids || []
       shallow.forEach(function (u) {
         var uid = String(u || '')
-        if (uid) rows.push({ uid: uid, uin: '', nick: '', remark: '', category: cat })
+        if (uid) rows.push({ uid: uid, uin: '', nick: '', remark: '', category: cat, category_id: catId })
       })
     })
     return rows

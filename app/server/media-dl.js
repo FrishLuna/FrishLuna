@@ -24,6 +24,29 @@ const T_PRIVATE_IMG = 10
 const T_GROUP_IMG = 20
 const T_FALLBACK = 2
 
+/** clean_cache 用：删掉 MEDIA_DIR 里超过 keepDays 的下载缓存，rkey 缓存作废。
+ *  只碰本目录自己的文件，不动其它任何位置。 */
+export async function cleanCache (keepDays = 7) {
+  let removed = 0
+  let freed = 0
+  const cutoff = Date.now() - Math.max(1, Number(keepDays) || 7) * 86400000
+  try {
+    for (const name of fs.readdirSync(MEDIA_DIR)) {
+      const fp = path.join(MEDIA_DIR, name)
+      try {
+        const st = fs.statSync(fp)
+        if (!st.isFile() || st.mtimeMs >= cutoff) continue
+        freed += st.size
+        fs.unlinkSync(fp)
+        removed++
+      } catch { /* 单个文件失败不中断整批 */ }
+    }
+  } catch { /* 目录不存在视为没有可清的 */ }
+  RKEY.cache.clear()
+  RKEY.lastAttempt = 0
+  return { media_files_removed: removed, freed_bytes: freed, rkey_cache_cleared: true }
+}
+
 function findInCache (primary) {
   const now = Math.floor(Date.now() / 1000)
   const tryFind = (t) => {
@@ -108,6 +131,32 @@ export async function rkeyInfo () {
   const out = { lastErr: RKEY.lastErr || '', ntv2Err: NTV2_LAST || '' }
   for (const [t, c] of RKEY.cache) out['type' + t] = { len: c.value.length, expiresAt: c.expiresAt, left: Math.max(0, c.expiresAt - Math.floor(Date.now() / 1000)) }
   return out
+}
+
+/** 给 get_rkey 用：把缓存里的真实 rkey 值透出（10 私聊图 / 20 群图，2 兜底）。 */
+export async function rkeyValues () {
+  const now = Math.floor(Date.now() / 1000)
+  const pick = (t) => {
+    const c = RKEY.cache.get(t)
+    if (!c || !c.value) return ''
+    if (c.expiresAt && now + SKEW >= c.expiresAt) return ''
+    return c.value
+  }
+  const priv = pick(T_PRIVATE_IMG) || pick(T_FALLBACK)
+  const grp = pick(T_GROUP_IMG) || pick(T_FALLBACK)
+  const rkey = grp || priv
+  if (!rkey) await ensureFresh()
+  const priv2 = priv || pick(T_PRIVATE_IMG) || pick(T_FALLBACK)
+  const grp2 = grp || pick(T_GROUP_IMG) || pick(T_FALLBACK)
+  const exp = Math.min(
+    ...(RKEY.cache.size ? [...RKEY.cache.values()].map((c) => c.expiresAt || 0) : [0])
+  )
+  return {
+    rkey: grp2 || priv2,
+    rkey_private: priv2,
+    rkey_group: grp2,
+    expires_at: exp || 0
+  }
 }
 
 const APPID_TYPE = { 1406: T_PRIVATE_IMG, 1407: T_GROUP_IMG }

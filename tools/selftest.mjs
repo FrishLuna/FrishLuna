@@ -662,3 +662,5 @@ if (fails.length) {
   fails.forEach((f) => console.log('  • ' + f))
   process.exit(1)
 }
+/* 内核 pool 里有驻留句柄会拖住事件循环，测试跑完显式退出 */
+process.exit(0)

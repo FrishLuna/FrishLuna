@@ -8,6 +8,7 @@ import * as ob11 from '../app/server/protocol/onebot11.js'
 import * as kernel from '../app/server/kernel.js'
 import { pool } from '../app/server/accounts.js'
 import * as server from '../app/server/onebot-server.js'
+import * as extended from '../app/server/extended.js'
 
 let pass = 0
 let fail = 0
@@ -488,6 +489,43 @@ console.log('[5] onebot-server HTTP/WS')
 
   server.stop()
   ok(server.status().running === false, '服务端停止')
+}
+
+console.log('[6] P17 新增 action（机器人号段 / 分组归组 / rkey / 清缓存）')
+{
+  /* 0x496_0 请求体：顶层标量 f5=1 f6=1 f7=0 f8=0（显式零） */
+  const req = extended.robotUinRangesBody()
+  ok(req.toString('hex') === '2801300138004000', '0x496 请求体字段号', req.toString('hex'))
+
+  /* 回包：f5=robotConfig{ f1:version, f2:repeated{ f1:min, f2:max } } */
+  const m = (f, bytes) => { const t = f * 8 + 2; const out = [t, bytes.length]; return out.concat([...bytes]) }
+  const vint = (n) => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b += 128; o.push(b) } while (n); return o }
+  const range = (mn, mx) => [...vint(1 * 8), ...vint(mn), ...vint(2 * 8), ...vint(mx)]
+  const cfg = [...vint(1 * 8), ...vint(3)]
+    .concat(m(2, range(2880000000, 2900000000)))
+    .concat(m(2, range(3000000000, 3100000000)))
+  const body = m(5, cfg)
+  const parsed = extended.parseRobotRangesBody(Buffer.from(body))
+  ok(parsed.version === 3, '0x496 版本号', JSON.stringify(parsed))
+  ok(parsed.ranges.length === 2 && parsed.ranges[0].min === 2880000000 && parsed.ranges[1].max === 3100000000, '0x496 号段解析', JSON.stringify(parsed.ranges))
+
+  let threw = ''
+  try { extended.parseRobotRangesBody(Buffer.from([0x08, 0x01])) } catch (e) { threw = e.message }
+  ok(threw.includes('缺机器人号段配置'), '0x496 缺配置拒收')
+
+  /* 好友分组归组 */
+  const rows = [
+    { user_id: 111, nickname: '甲', remark: '', uid: 'u_1', category: '朋友', category_id: 2 },
+    { user_id: 222, nickname: '乙', remark: '备注乙', uid: 'u_2', category: '我的好友', category_id: 0 },
+    { user_id: 333, nickname: '丙', remark: '', uid: 'u_3', category: '朋友', category_id: 2 },
+    { user_id: 0, nickname: '废行', remark: '', uid: '', category: '朋友', category_id: 2 }
+  ]
+  const g = server.groupFriendsByCategory(rows)
+  ok(g.total_count === 3, '归组总数剔除废行', String(g.total_count))
+  ok(g.categories.length === 2, '两个分组')
+  ok(g.categories[0].category_name === '朋友' && g.categories[0].category_id === 2 && g.categories[0].buddy_list.length === 2, '朋友组 2 人')
+  ok(g.categories[1].category_name === '我的好友' && g.categories[1].category_id === 0 && g.categories[1].buddy_list[0].remark === '备注乙', '默认组序号 1')
+  ok(server.groupFriendsByCategory([]).total_count === 0, '空名单')
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
