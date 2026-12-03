@@ -647,6 +647,51 @@ function arrOf (d) {
   return []
 }
 
+/* 好友行归一：payload 行带 category / category_id（分组名与分组 id） */
+function shapeFriendRows (d) {
+  return arrOf(d).map((f) => ({
+    user_id: qqOf(f.uid, f.uin ?? f.user_id),
+    nickname: String(f.nickname ?? f.nick ?? ''),
+    remark: String(f.remark ?? ''),
+    uid: String(f.uid ?? ''),
+    category: String(f.category ?? ''),
+    category_id: num(f.category_id ?? f.categoryId)
+  }))
+}
+
+/* 好友按分组归组（NapCat get_friend_with_category 形状） */
+export function groupFriendsByCategory (rows) {
+  const order = []
+  const buckets = new Map()
+  let total = 0
+  for (const f of (rows || [])) {
+    if (!f || !f.user_id) continue
+    total++
+    const key = `${f.category_id}:${f.category}`
+    if (!buckets.has(key)) {
+      buckets.set(key, [])
+      order.push({ id: f.category_id, name: f.category })
+    }
+    buckets.get(key).push({
+      user_id: f.user_id,
+      nickname: f.nickname,
+      remark: f.remark,
+      uid: f.uid,
+      category_id: f.category_id,
+      category_name: f.category
+    })
+  }
+  return {
+    total_count: total,
+    categories: order.map((c, i) => ({
+      category_id: c.id,
+      category_name: c.name,
+      sort_id: i,
+      buddy_list: buckets.get(`${c.id}:${c.name}`)
+    }))
+  }
+}
+
 /* 内核 elements → OneBot 11 段（get_msg / 历史消息共用）。
    elements 可能是数组本体（getMsg 整条 JSON），也可能是 JSON 字符串
    （msgHistory 每条 8KB 截断）。截断导致解析失败时如实标注，不装没事。 */
@@ -707,7 +752,9 @@ function shapeRead (action, d, params) {
         user_id: qqOf(f.uid, f.uin ?? f.user_id),
         nickname: String(f.nickname ?? f.nick ?? ''),
         remark: String(f.remark ?? ''),
-        uid: String(f.uid ?? '')
+        uid: String(f.uid ?? ''),
+        friend_category: String(f.category ?? ''),
+        category_id: num(f.category_id ?? f.categoryId)
       }))
     case 'get_group_member_list': {
       const gid = num(params && params.group_id)
@@ -1422,6 +1469,31 @@ async function handleActionInner (action, params, echo) {
     try {
       return base('ok', 0, await extended.setFriendCategory(params.user_id, params.category_id ?? params.categoryId), '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  /* 好友按分组归组（NapCat 扩展）：payload 的好友行已带 category / category_id */
+  if (action === 'get_friend_with_category') {
+    try {
+      const r = await kernel.call('get_friend_list', {}, 15000)
+      if (!r.ok) throw new Error(r.err || 'friendList 通道失败')
+      const d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret
+      const rows = shapeFriendRows(d)
+      return base('ok', 0, groupFriendsByCategory(rows), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  /* 机器人号段（NapCat 扩展，0x496_0） */
+  if (action === 'get_robot_uin_range') {
+    try { return base('ok', 0, await extended.robotUinRanges(), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  /* 当前媒体 rkey（NapCat 扩展） */
+  if (action === 'get_rkey') {
+    try { return base('ok', 0, { rkey: await media.rkeyValues() }, '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  /* 清缓存（OneBot 11 标准）：只清 7 天前的媒体下载缓存并作废 rkey 缓存 */
+  if (action === 'clean_cache') {
+    try { return base('ok', 0, await media.cleanCache(7), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
   /* 群文件下载直链（0x6D6_2）：file_id 从 get_group_file_list 拿 */

@@ -520,6 +520,34 @@ export async function setFriendCategory (userId, categoryId) {
   return { user_id: Number(userId), uid, category_id: cid }
 }
 
+/* 机器人号段（0x496_0）：请求是顶层标量（无嵌套 req），f5=1 只拉配置、
+   f6=1 类型；版本号可选，QQ 客户端发 0。 */
+export function robotUinRangesBody () {
+  const o = []
+  pv(o, 5, 1)
+  pv(o, 6, 1)
+  pv(o, 7, 0, true)
+  pv(o, 8, 0, true)
+  return Buffer.from(o)
+}
+
+export function parseRobotRangesBody (buf) {
+  const cfg = rd(buf).msg(5)
+  if (!cfg) throw new Error('0x496_0 回包缺机器人号段配置')
+  const version = cfg.num(1)
+  const ranges = cfg.all(2).map((raw) => {
+    const r = rd(raw)
+    return { min: r.num(1), max: r.num(2) }
+  })
+  if (!ranges.length) throw new Error('0x496_0 回包没有任何号段')
+  return { version, ranges }
+}
+
+export async function robotUinRanges () {
+  const body = await oidb(0x496, 0, robotUinRangesBody(), false)
+  return parseRobotRangesBody(body)
+}
+
 /** 资料赞详情（0x7ED_12 他人 / 0x7ED_13 本号）：返回累计/今日赞与最近点赞人。
  *  field1 是 repeated string（uid 单元素）。 */
 export async function profileLike (userId, start, limit) {
