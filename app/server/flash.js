@@ -74,7 +74,7 @@ function rd (buf) {
     f (n) { const a = fields.get(n); return a && a.length ? a[a.length - 1] : null },
     all (n) { return fields.get(n) || [] },
     num (n) { const v = this.f(n); return v != null ? Number(v) : 0 },
-    str (n) { const v = this.f(n); return v != null ? Buffer.from(v).toString('utf8') : '' }
+    str (n) { const v = this.f(n); if (v == null) return ''; if (typeof v === 'bigint') return v.toString(); return Buffer.from(v).toString('utf8') }
   }
 }
 
