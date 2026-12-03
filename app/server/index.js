@@ -371,7 +371,10 @@ function feedKernelFromPayload (ev) {
         ? [{ elementType: 1, textElement: { content: text, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } }]
         : []
     }
-    kernel.feedKernelEvent({ evt: 'msg', list: [pseudo] })
+    /* 多账号：把来源账号透传给 kernel，否则广播的 self_id 恒为全局当前号，
+       双号同端口时另一个账号的事件被客户端按 self_id 过滤掉 */
+    const sid = Number((ev && (ev.__selfId || ev.__pid)) || 0) || undefined
+    kernel.feedKernelEvent({ evt: 'msg', list: [pseudo], __selfId: sid, __pid: ev && ev.__pid })
   } catch (e) {
     bus.warn('kernel', '消息处理失败: ' + (e && e.message ? e.message : e))
   }
