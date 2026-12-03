@@ -528,5 +528,30 @@ console.log('[6] P17 新增 action（机器人号段 / 分组归组 / rkey / 清
   ok(server.groupFriendsByCategory([]).total_count === 0, '空名单')
 }
 
+console.log('[7] 防御缺口回归（rd.str 读 varint / 0x496 边界形态）')
+{
+  const flashMod = await import('../app/server/flash.js')
+  /* varint 字段解码出 BigInt：str() 读它必须给十进制串，不许抛 TypeError */
+  const vint1 = (n) => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b += 128; o.push(b) } while (n); return o }
+  const buf = Buffer.concat([Buffer.from(vint1(5 * 8)), Buffer.from(vint1(5))])
+  const r = flashMod.rd(buf)
+  ok(r.str(5) === '5', 'rd.str 读 varint 字段返回十进制串', JSON.stringify(r.str(5)))
+  ok(r.num(5) === 5, 'rd.num 读 varint 字段照常')
+  const bytesVal = Buffer.from('你好', 'utf8')
+  const bytesBuf = Buffer.concat([Buffer.from([6 * 8 + 2, bytesVal.length]), bytesVal])
+  ok(flashMod.rd(bytesBuf).str(6) === '你好', 'rd.str 读 bytes 字段照常 utf8')
+
+  /* 0x496 回包形态：缺版本号默认 0（宽松口径，SL 严格报错是它的选择） */
+  const m = (f, bytes) => { const t = f * 8 + 2; const out = [t, bytes.length]; return out.concat([...bytes]) }
+  const vint = (n) => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b += 128; o.push(b) } while (n); return o }
+  const range = (mn, mx) => [...vint(1 * 8), ...vint(mn), ...vint(2 * 8), ...vint(mx)]
+  const cfgNoVer = m(2, range(100, 999))
+  const parsed2 = extended.parseRobotRangesBody(Buffer.from(m(5, cfgNoVer)))
+  ok(parsed2.version === 0 && parsed2.ranges[0].min === 100, '0x496 缺版本默认 0', JSON.stringify(parsed2))
+  let threw2 = ''
+  try { extended.parseRobotRangesBody(Buffer.from(m(5, [...vint(1 * 8), ...vint(3)]))) } catch (e) { threw2 = e.message }
+  ok(threw2.includes('没有任何号段'), '0x496 空号段拒收')
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

@@ -148,9 +148,9 @@ export async function rkeyValues () {
   if (!rkey) await ensureFresh()
   const priv2 = priv || pick(T_PRIVATE_IMG) || pick(T_FALLBACK)
   const grp2 = grp || pick(T_GROUP_IMG) || pick(T_FALLBACK)
-  const exp = Math.min(
-    ...(RKEY.cache.size ? [...RKEY.cache.values()].map((c) => c.expiresAt || 0) : [0])
-  )
+  /* 只统计未过期条目：cache 里残留的过期项会把 expires_at 拉到过去，误导调用方 */
+  const live = [...RKEY.cache.values()].filter((c) => c.expiresAt && c.expiresAt > now + SKEW)
+  const exp = live.length ? Math.min(...live.map((c) => c.expiresAt)) : 0
   return {
     rkey: grp2 || priv2,
     rkey_private: priv2,
