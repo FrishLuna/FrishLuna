@@ -553,5 +553,27 @@ console.log('[7] 防御缺口回归（rd.str 读 varint / 0x496 边界形态）'
   ok(threw2.includes('没有任何号段'), '0x496 空号段拒收')
 }
 
+console.log('[8] OneBot 标准 action 补齐（别名 / 群文件系统 / 占位）')
+{
+  const A = server.ACTION_ALIASES
+  ok(A.get_friends_with_category === 'get_friend_with_category', '复数好友分组别名')
+  ok(A.set_friends_category === 'set_friend_category', '复数分组写入别名')
+  ok(A.set_self_longnick === 'set_self_long_nick', '签名别名')
+  ok(A.get_qun_album_list === 'get_group_album_list', '群相册别名')
+  ok(A.upload_foward_msg === undefined, '无底层能力不做空壳别名')
+
+  /* 群文件系统信息解析：ViewResp{f3:{4,6},f4:{4,5}}，u64 容量不能丢精度 */
+  const flashMod = await import('../app/server/flash.js')
+  const pv = (o, f, n) => { const v = BigInt(n); const out = []; let x = v; do { let b = Number(x & 127n); x >>= 7n; if (x) b += 128; out.push(b) } while (x); o.push(f * 8, ...out) }
+  const pb = (o, f, buf) => { o.push(f * 8 + 2, buf.length, ...buf) }
+  const cv = []; pv(cv, 4, 42); pv(cv, 6, 1500)
+  const sv = []; pv(sv, 4, 10737418240); pv(sv, 5, 123456789)
+  const view = []; pb(view, 3, Buffer.from(cv)); pb(view, 4, Buffer.from(sv))
+  const vr = flashMod.rd(Buffer.from(view))
+  const count = flashMod.rd(vr.f(3)); const space = flashMod.rd(vr.f(4))
+  ok(count.num(4) === 42 && count.num(6) === 1500, '0x6D8_2 文件数/上限解析')
+  ok(Number(space.num(4)) === 10737418240 && Number(space.num(5)) === 123456789, '0x6D8_3 u64 容量解析不丢精度')
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

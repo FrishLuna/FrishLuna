@@ -902,7 +902,16 @@ async function handleAction (action, params, echo) {
   return handleActionInner(action, params, echo)
 }
 
+/* OneBot/NapCat 标准名 → 本端已有实现的别名。只收底层确实等价的，别造虚假 ok。 */
+export const ACTION_ALIASES = {
+  get_friends_with_category: 'get_friend_with_category',
+  set_friends_category: 'set_friend_category',
+  set_self_longnick: 'set_self_long_nick',
+  get_qun_album_list: 'get_group_album_list'
+}
+
 async function handleActionInner (action, params, echo) {
+  action = ACTION_ALIASES[action] || action
   const st = kernel.status()
   const base = (status, retcode, data, message) => ({ status, retcode, data, message, echo })
   /* 开发直通：默认关闭。既要挡别名 fl_eval，也要挡能直达内核调试能力的原始 action，
@@ -1528,6 +1537,84 @@ async function handleActionInner (action, params, echo) {
     if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
     return base('ok', 0, {}, '')
   }
+
+  /* ============ OneBot/NapCat 标准补齐（共享底层，纯参数适配） ============ */
+
+  /* 群文件系统信息：0x6D8_2 文件数 + 0x6D8_3 容量，分别查询后合并 */
+  if (action === 'get_group_file_system_info') {
+    try {
+      const flash = await import('./flash.js')
+      const r = await flash.groupFileSysInfo(params.group_id)
+      return base('ok', 0, r, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 群根目录 / 指定文件夹文件列表：复用 0x6D8_1，按 folder_id 归位 */
+  if (action === 'get_group_root_files' || action === 'get_group_files_by_folder') {
+    try {
+      const flash = await import('./flash.js')
+      const folder = action === 'get_group_root_files' ? '/' : (params.folder_id ?? params.folder ?? '/')
+      const r = await flash.groupFileList({
+        group: params.group_id,
+        folder,
+        start: params.start_index ?? params.start ?? 0,
+        count: params.count ?? 100
+      })
+      const files = (r.items || []).filter((x) => x.type === 'file').map((x) => ({
+        group_id: num(params.group_id), file_id: x.file_id, file_name: x.file_name,
+        busid: 102, file_size: x.size, upload_time: x.uploaded_time, dead_time: x.expire_time,
+        modify_time: x.uploaded_time, download_times: x.downloaded_times,
+        uploader: x.uploader_uin, uploader_name: x.uploader_name
+      }))
+      const folders = (r.items || []).filter((x) => x.type === 'folder').map((x) => ({
+        group_id: num(params.group_id), folder_id: x.folder_id, folder_name: x.folder_name,
+        create_time: 0, creator: x.creator_uin, create_name: x.creator_name,
+        total_file_count: x.total_file_count, last_upload_time: 0, last_uploader: 0, last_uploader_name: ''
+      }))
+      return base('ok', 0, { files, folders }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 批量踢：逐个走内核 set_group_kick，返回每人结果，中途失败不掩盖 */
+  if (action === 'set_group_kick_members') {
+    const gid = num(params.group_id)
+    const ids = Array.isArray(params.user_ids) ? params.user_ids : (params.members || [])
+    if (!gid || !ids.length) return base('failed', 1400, null, '缺少 group_id 或 user_ids')
+    const results = []
+    for (const uid of ids) {
+      const r = await kernel.call('set_group_kick', { group_id: gid, user_id: uid, reject_add_request: params.reject_add_request })
+      results.push({ user_id: num(uid), ok: !!r.ok })
+    }
+    return base('ok', 0, { results }, '')
+  }
+
+  /* clientkey（NapCat 形状）：内核 0x102A_1 直接返回三件套 */
+  if (action === 'get_clientkey') {
+    const r = await kernel.call('get_client_key', {}, 15000)
+    if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+    let c = null
+    try { c = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { c = null }
+    return base('ok', 0, {
+      clientKey: String((c && c.clientKey) || ''),
+      expireTime: String((c && c.expireTime) || ''),
+      keyIndex: String((c && c.keyIndex) || '19')
+    }, '')
+  }
+
+  /* rkey 列表（NapCat 形状）：type 10 私聊 / 20 群聊，统一通道 0x9067 */
+  if (action === 'get_rkey_server') {
+    try {
+      const v = await media.rkeyValues()
+      return base('ok', 0, [
+        { type: 10, rkey: v.rkey_private || v.rkey },
+        { type: 20, rkey: v.rkey_group || v.rkey }
+      ], '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 链接安全检查（占位，与上游一致恒 level=1） */
+  if (action === 'check_url_safely') return base('ok', 0, { level: 1 }, '')
+  if (action === 'nc_get_packet_status' || action === 'nc_get_user_status') return base('ok', 0, null, '')
 
   /* Qzone 网页 CGI + AI 语音（扩展 action） */
 
