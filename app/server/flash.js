@@ -957,6 +957,31 @@ export async function getFilesetIdByCode ({ share_code: code } = {}) {
   return { fileset_uuid: uuid }
 }
 
+/* 群文件系统信息（0x6D8_2 数量 + 0x6D8_3 容量）。count 用 busId=6，
+   count 回包 f3{4:fileCount,6:maxCount}，space 回包 f4{4:totalSpace,5:usedSpace}（u64）。 */
+export async function groupFileSysInfo (group) {
+  const g = Number(group)
+  if (!(g > 0)) throw new Error('group（群号）必填')
+  const countReq = []; pv(countReq, 1, g); pv(countReq, 2, 7); pv(countReq, 3, 6)
+  const countBody = []; pb(countBody, 3, Buffer.from(countReq))
+  const cbuf = await oidb(0x6d8, 2, Buffer.from(countBody), true)
+  const cview = rd(cbuf)
+  const cbuf2 = cview.f(3)
+  const count = cbuf2 ? rd(cbuf2) : null
+  const spaceReq = []; pv(spaceReq, 1, g); pv(spaceReq, 2, 7)
+  const spaceBody = []; pb(spaceBody, 4, Buffer.from(spaceReq))
+  const sbuf = await oidb(0x6d8, 3, Buffer.from(spaceBody), true)
+  const sview = rd(sbuf)
+  const sbuf2 = sview.f(4)
+  const space = sbuf2 ? rd(sbuf2) : null
+  return {
+    file_count: count ? count.num(4) : 0,
+    limit_count: count ? count.num(6) : 0,
+    used_space: space ? space.num(5) : 0,
+    total_space: space ? space.num(4) : 0
+  }
+}
+
 /* 群文件列表（0x6D8_1，uinForm）：
  * 群文件分页列表：body={2:listReq{1:groupUin,2:appId=7,
  * 3:targetDirectory,5:fileCount,9:sortBy,13:startIndex,17:2,18:0}}；
