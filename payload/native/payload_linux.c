@@ -208,11 +208,16 @@ static int read_full (int fd, void *buf, size_t n) {
   return 1;
 }
 
+/** 只用于 evt socket。必须带 MSG_NOSIGNAL：客户端断开后再 write 会触发
+ *  SIGPIPE，而 QQ 进程里的 crash handler（Bugly）会把它当致命信号处理，
+ *  整个 QQ 直接退出（日志 BuglyManager FATAL signal:13）。
+ *  返回 0 成功 / -1 失败且一个字节都没写出去 / -2 失败但已写了一半。 */
 static int write_full (int fd, const void *buf, size_t n) {
   size_t off = 0;
   while (off < n) {
-    ssize_t w = write(fd, (const char *)buf + off, n - off);
-    if (w < 0) { if (errno == EINTR) continue; return -1; }
+    ssize_t w = send(fd, (const char *)buf + off, n - off, MSG_NOSIGNAL);
+    if (w < 0) { if (errno == EINTR) continue; return off ? -2 : -1; }
+    if (w == 0) return off ? -2 : -1;
     off += (size_t)w;
   }
   return 0;
@@ -235,11 +240,14 @@ static void *evt_writer (void *arg) {
       }
       {
         uint32_t len = (uint32_t)n->len;
-        if (write_full(fd, &len, 4) != 0 || write_full(fd, n->data, n->len) != 0) {
+        int h1 = write_full(fd, &len, 4);
+        int h2 = (h1 == 0) ? write_full(fd, n->data, n->len) : h1;
+        if (h1 != 0 || h2 != 0) {
           close(fd);
           g_evt_fd = -1;
           pthread_mutex_unlock(&g_evt_mtx);
-          q_push_front(n);          /* 没发出去，放回队头等下一个客户端 */
+          if (h1 == -1) q_push_front(n);  /* 帧头一字节都没写，流还是干净的 */
+          else free(n);                   /* 已写了一半，丢弃，否则下个客户端错帧 */
           break;
         }
       }
@@ -1098,6 +1106,16 @@ static void *hook_thread (void *arg) {
 /* ---------------- 模块入口 ---------------- */
 
 __attribute__((constructor)) static void fl_ctor (void) {
+  /* 进程级忽略 SIGPIPE：客户端（面板/桥）断开后本模块写 evt socket 会拿到
+   * SIGPIPE，QQ 自带的 Bugly crash handler 会把它当致命信号直接杀进程。
+   * 这里兜全局，write_full 另有 MSG_NOSIGNAL 兜单点。 */
+  {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_IGN;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGPIPE, &sa, NULL);
+  }
   Dl_info di;
   if (dladdr((void *)fl_ctor, &di) && di.dli_fname) {
     snprintf(g_self_dir, sizeof(g_self_dir), "%s", di.dli_fname);
