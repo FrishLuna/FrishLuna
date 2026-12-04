@@ -34,6 +34,15 @@ let revSocks = new Set() // global WebSocket 实例
 const revTries = new Map()
 /** HTTP 上报连续失败次数（url → n），降级策略同上 */
 const postTries = new Map()
+/* 失败计数按 url 累积，配置反复变更会让失效 url 永久驻留：超过上限淘汰最旧 */
+const POST_TRIES_MAX = 32
+function bumpPostTries (url) {
+  const n = (postTries.get(url) || 0) + 1
+  postTries.delete(url)
+  postTries.set(url, n)
+  while (postTries.size > POST_TRIES_MAX) postTries.delete(postTries.keys().next().value)
+  return n
+}
 let revTimer = null
 let hbTimer = null
 let running = false
@@ -1571,19 +1580,26 @@ async function handleActionInner (action, params, echo) {
         create_time: 0, creator: x.creator_uin, create_name: x.creator_name,
         total_file_count: x.total_file_count, last_upload_time: 0, last_uploader: 0, last_uploader_name: ''
       }))
-      return base('ok', 0, { files, folders }, '')
+      return base('ok', 0, { files, folders, is_end: !!r.is_end }, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
-  /* 批量踢：逐个走内核 set_group_kick，返回每人结果，中途失败不掩盖 */
+  /* 批量踢：逐个走内核 set_group_kick。单个失败（黑名单群/无权限）如实记录，
+     不中断整批，也绝不能吞掉前面已成功的回执 */
   if (action === 'set_group_kick_members') {
     const gid = num(params.group_id)
     const ids = Array.isArray(params.user_ids) ? params.user_ids : (params.members || [])
     if (!gid || !ids.length) return base('failed', 1400, null, '缺少 group_id 或 user_ids')
     const results = []
     for (const uid of ids) {
-      const r = await kernel.call('set_group_kick', { group_id: gid, user_id: uid, reject_add_request: params.reject_add_request })
-      results.push({ user_id: num(uid), ok: !!r.ok })
+      let ok = false
+      let err = ''
+      try {
+        const r = await kernel.call('set_group_kick', { group_id: gid, user_id: uid, reject_add_request: params.reject_add_request })
+        ok = !!r.ok
+        if (!ok) err = String(r.err || r.msg || '')
+      } catch (e) { err = String(e.message || e) }
+      results.push({ user_id: num(uid), ok, ...(err ? { error: err } : {}) })
     }
     return base('ok', 0, { results }, '')
   }
@@ -2007,7 +2023,9 @@ async function handleActionInner (action, params, echo) {
         try {
           data.message_id = msgid.toOneBotId(String(data.message_id), {
             peer: String(params.group_id ?? params.user_id ?? ''),
-            chatType: params.group_id !== undefined ? 2 : 1
+            chatType: params.group_id !== undefined ? 2 : 1,
+            /* 映射键按账号前缀隔离：与历史消息注册口径一致，多账号下同名内核 id 才不串 */
+            account: kernel.getSelfId() ? String(kernel.getSelfId()) : ''
           })
         } catch { /* 映射失败保留原样，不阻塞回执 */ }
       }
@@ -2049,15 +2067,13 @@ function postEv (target, body) {
   }, (res) => {
     res.resume()
     if (res.statusCode && res.statusCode >= 400) {
-      const n = (postTries.get(url) || 0) + 1
-      postTries.set(url, n)
+      const n = bumpPostTries(url)
       if (n <= 2 || n % 20 === 0) bus.warn('onebot', `事件上报收到 HTTP ${res.statusCode} ${maskUrl()}（第 ${n} 次）`)
     } else postTries.delete(url)
   })
   req.on('timeout', () => { req.destroy(new Error('timeout')) })
   req.on('error', (e) => {
-    const n = (postTries.get(url) || 0) + 1
-    postTries.set(url, n)
+    const n = bumpPostTries(url)
     /* 上报地址暂时没开（外部程序没起）很常见：第 1 次警告，之后每 20 次留一条 */
     if (n === 1 || n % 20 === 0) bus.warn('onebot', `事件上报失败 ${maskUrl()}（第 ${n} 次）: ${e.code || e.message || e}`)
   })
