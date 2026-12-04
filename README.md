@@ -299,7 +299,8 @@ app/server/                    Node host：面板服务、鉴权、进程管理�
   marshal.js                   1C 封送层 host 侧驱动
 app/web/                       原生 HTML / CSS / JS 控制台
 payload/                       bridge.js · ops.js · inbound.js · watch.js · longmsg.js · media.js · qzone.js
-payload/native/pkt.c           hook 原生模块源码（send / recv 字节直通）
+payload/native/pkt.c           hook 原生模块源码（Windows，send / recv 字节直通）
+payload/native/pkt_linux.c     hook 原生模块源码（Linux，同一职责；dlsym 取 napi，无需 node 头文件）
 injector/                      inject.py · launch.py · 权限探测
 tools/                         构建、自检、离线验收（selftest / protocol-selftest）
 docs/EULA.md                   可接受使用条款
