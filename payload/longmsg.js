@@ -151,8 +151,9 @@
   function hookTakeRsp () {
     try {
       var m = globalThis.__fl_napi2native
-      if (m && typeof m.takeRsp === 'function') {
-        var t = m.takeRsp()
+      /* Windows 版导出 takeRsp；Linux 版导出 takeRecv（原始字节落全局缓存，再取走） */
+      if (m && (typeof m.takeRsp === 'function' || typeof m.takeRecv === 'function')) {
+        var t = typeof m.takeRsp === 'function' ? m.takeRsp() : m.takeRecv()
         if (typeof t === 'string' && t.length) {
           var out = []
           for (var i = 0; i < t.length; i++) out.push(t.charCodeAt(i) & 0xff)
