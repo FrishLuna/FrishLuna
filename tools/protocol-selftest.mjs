@@ -592,5 +592,43 @@ console.log('[9] 回归护栏（批踢不丢回执 / 分页标记 / 上报计数
   ok(/action\.startsWith\('send_'\)[\s\S]{0,800}?account: kernel\.getSelfId\(\)/.test(src), 'send_ 回执映射带 account 前缀')
 }
 
+console.log('[10] OIDB 回执串包防护（并发 SSO 串行化）')
+{
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const url = await import('node:url')
+  const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..')
+  for (const f of ['payload/qzone.js', 'payload/longmsg.js']) {
+    const src = fs.readFileSync(path.join(root, f), 'utf8')
+    ok(/function ssoSerialize/.test(src) && /return ssoSerialize\(function \(\) \{ return doSendRaw/.test(src), f + ' sendRaw 走全局串行链')
+    ok(src.includes('__fl_sso_chain'), f + ' 共用 globalThis.__fl_sso_chain')
+  }
+  /* 逻辑模拟：两个同时到达的请求，单槽缓存下不串行会互相抢回执 */
+  let slot = null
+  const take = () => { const t = slot; slot = null; return t }
+  let chain = Promise.resolve()
+  const ser = (fn) => { const n = chain.then(fn, fn); chain = n.then(() => {}, () => {}); return n }
+  const doSend = (delay, val) => { try { take() } catch {} return new Promise((res) => { setTimeout(() => { slot = val }, delay); setTimeout(() => res(take()), delay + 3) }) }
+  const send = (d, v) => ser(() => doSend(d, v))
+  const r = await Promise.all([send(15, 'AAA'), send(15, 'BBB')])
+  ok(r[0] === 'AAA' && r[1] === 'BBB', '并发两请求串行化后不串包', JSON.stringify(r))
+}
+
+
+console.log('[11] 媒体 rkey 类型推断（silk 语音不能签成图片）')
+{
+  const fs11 = await import('node:fs')
+  const p11 = await import('node:path')
+  const u11 = await import('node:url')
+  const root11 = p11.join(p11.dirname(u11.fileURLToPath(import.meta.url)), '..')
+  const src = fs11.readFileSync(p11.join(root11, 'app/server/media-dl.js'), 'utf8')
+  ok(/function kindOf/.test(src), 'media-dl 有 kindOf')
+  ok(/\|amr\|silk\|slk\|/.test(src), 'extOf 认 .silk（QQ 语音真实后缀）')
+  ok(/downloadTo \(signedUrl, \{ name, ext, kind \}/.test(src), 'downloadTo 接受 kind')
+  ok(/const kind = kindOf\(url\)/.test(src), 'downloadFile 按后缀推 kind')
+  const extOf = (u) => { const m = String(u || '').match(/\.(jpe?g|png|gif|webp|bmp|mp4|amr|silk|slk|mp3|sil|wav)(?:[?&]|$)/i); return m ? m[1].toLowerCase() : '' }
+  const kindOf = (url, ext) => { const e = String(ext || extOf(url, '') || '').toLowerCase(); if (e === 'mp4') return 'video'; if (['amr', 'silk', 'slk', 'sil', 'mp3', 'wav'].includes(e)) return 'record'; return 'image' }
+  ok(kindOf('https://x/a.silk') === 'record' && kindOf('https://x/a.mp4') === 'video' && kindOf('https://x/a.jpg') === 'image', 'kindOf 推断正确')
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
