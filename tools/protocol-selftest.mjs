@@ -575,5 +575,22 @@ console.log('[8] OneBot 标准 action 补齐（别名 / 群文件系统 / 占位
   ok(Number(space.num(4)) === 10737418240 && Number(space.num(5)) === 123456789, '0x6D8_3 u64 容量解析不丢精度')
 }
 
+console.log('[9] 回归护栏（批踢不丢回执 / 分页标记 / 上报计数上限 / send_ 映射）')
+{
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const url = await import('node:url')
+  const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..')
+  const src = fs.readFileSync(path.join(root, 'app/server/onebot-server.js'), 'utf8')
+  /* 批踢必须逐个 try/catch：单个抛异常不能吞掉前面已成功的回执 */
+  ok(/set_group_kick_members[\s\S]{0,600}?try\s*\{[\s\S]{0,300}?catch/.test(src), '批踢逐个 try/catch 不中断')
+  /* 群文件列表必须保留 is_end，否则客户端无法判断是否还有下一页 */
+  ok(/files, folders, is_end: !!r\.is_end/.test(src), '群文件列表保留 is_end 分页标记')
+  /* 上报失败计数要有上限，失效 url 不能永久驻留 */
+  ok(/POST_TRIES_MAX/.test(src) && /bumpPostTries\(url\)/.test(src), 'postTries 有上限且走统一递增')
+  /* send_ 回执注册映射必须带 account，与历史消息口径一致 */
+  ok(/action\.startsWith\('send_'\)[\s\S]{0,800}?account: kernel\.getSelfId\(\)/.test(src), 'send_ 回执映射带 account 前缀')
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
