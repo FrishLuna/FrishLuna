@@ -56,8 +56,11 @@ while true; do
       grep -q "^$pid$" "$SEEN" 2>/dev/null || echo "$pid" >> "$SEEN"
       continue
     fi
-    # 上轮刚失败过：冷却
-    grep -q "^$pid$" "$SEEN" 2>/dev/null && continue
+    # 上轮记过 pid：先确认载荷还在（QQ 进程活着但载荷被卸载时会走到这里）
+    if grep -q "^$pid$" "$SEEN" 2>/dev/null; then
+      grep -q "libfrishluna-payload.so" "/proc/$pid/maps" 2>/dev/null && continue
+      sed -i "/^$pid$/d" "$SEEN" 2>/dev/null || true
+    fi
     # 登录窗还开着：等登录完成再注（不记 SEEN，保持新鲜）
     if login_window_up "$pid"; then
       log "login window up, defer pid=$pid"
