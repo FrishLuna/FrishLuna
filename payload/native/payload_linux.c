@@ -197,6 +197,14 @@ static char *cmd_pop (void) {
 static int g_evt_fd = -1;                 /* 当前已连接的 evt 客户端 */
 static pthread_mutex_t g_evt_mtx = PTHREAD_MUTEX_INITIALIZER;
 
+/* 十六进制字符值，非法返回 -1（替代 sscanf 用） */
+static int hx (char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
 static int read_full (int fd, void *buf, size_t n) {
   size_t off = 0;
   while (off < n) {
@@ -603,7 +611,27 @@ static napi_value scan_cb (napi_env env, napi_callback_info info) {
   while (fgets(line, sizeof(line), f) && idx < max) {
     unsigned long lo = 0, hi = 0;
     char perms[8] = {0};
-    if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) != 3) continue;
+    /* 手写解析 maps 行：glibc 2.38 起 sscanf 被重定向到 __isoc23_sscanf，
+     * 新机器编出来的 .so 拿到旧 glibc（容器 Debian 12）上直接加载失败。 */
+    {
+      char *p = line;
+      int d, ok = 0;
+      while ((d = hx(*p)) >= 0) { lo = lo * 16ul + (unsigned long)d; p++; ok = 1; }
+      if (ok && *p == '-') {
+        p++; ok = 0;
+        while ((d = hx(*p)) >= 0) { hi = hi * 16ul + (unsigned long)d; p++; ok = 1; }
+      }
+      if (!ok || (*p != ' ' && *p != '\t')) continue;
+      while (*p == ' ' || *p == '\t') p++;
+      {
+        size_t k = 0;
+        while (k < sizeof(perms) - 1 && p[k] && p[k] != ' ' && p[k] != '\t' && p[k] != '\n') {
+          perms[k] = p[k]; k++;
+        }
+        perms[k] = 0;
+        if (k < 2) continue;
+      }
+    }
     if (strncmp(perms, "rw", 2) != 0) continue;          /* 只要私有可写匿名映射 */
     if (strstr(line, "/dev/") || strstr(line, "/mem")) continue;
     if (hi <= lo || (hi - lo) > (256u << 20)) continue;
