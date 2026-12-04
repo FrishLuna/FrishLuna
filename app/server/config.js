@@ -32,8 +32,8 @@ export const DEFAULTS = {
   obServerToken: '',
   obServerReverse: [],
   obServerPost: [],
-  /* 网络矩阵：每类可挂多个连接（新配置，旧字段兼容保留） */
-  obNetwork: { httpServers: [], wsServers: [], wsClients: [], httpClients: [] }
+  /* 网络矩阵不设默认值：预置「有键的空矩阵」会被 start() 判成「用户显式禁用全部」，
+     老配置升级后 OneBot 端口就不再按 obServerPort 自启。只有面板保存过矩阵才写此键。 */
   /** 访问令牌不在这里：见 data/auth.json（首次启动生成，打印到控制台） */
 }
 

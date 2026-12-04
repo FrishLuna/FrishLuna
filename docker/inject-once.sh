@@ -24,8 +24,15 @@ mkdir -p "$RUNTIME" 2>/dev/null || true
 log() { echo "[inject-once $(date +%H:%M:%S)] $*" >> "$LOG" 2>/dev/null || true; }
 
 # 登录窗（680x440 的账密登录页）还在 = 登录没完成，此时注入会弄坏消息服务
+# 登录窗判定：给了 pid 就只看该进程自己的窗口（多账号下一个号没登录，
+# 不能把已登录的那个号也一起 defer）
 login_window_up() {
+  want="${1:-}"
   for id in $(xdotool search --onlyvisible --name '^QQ$' 2>/dev/null); do
+    if [ -n "$want" ]; then
+      wpid=$(xprop -id "$id" _NET_WM_PID 2>/dev/null | grep -o '[0-9]*$')
+      [ -n "$wpid" ] && [ "$wpid" != "$want" ] && continue
+    fi
     g=$(xdotool getwindowgeometry --shell "$id" 2>/dev/null) || continue
     eval "$g"
     # 登录窗 680x440；登录后的主窗口 960x640 不能误判成登录窗，否则永远 defer 不注入
@@ -47,7 +54,7 @@ while true; do
     # 上轮刚失败过：冷却
     grep -q "^$pid$" "$SEEN" 2>/dev/null && continue
     # 登录窗还开着：等登录完成再注（不记 SEEN，保持新鲜）
-    if login_window_up; then
+    if login_window_up "$pid"; then
       log "login window up, defer pid=$pid"
       sleep 10
       continue
@@ -58,7 +65,7 @@ while true; do
       log "wait15 pid=$pid"
       sleep 15
       grep -q 'libfrishluna-payload.so' "/proc/$pid/maps" 2>/dev/null && continue
-      login_window_up && continue
+      login_window_up "$pid" && continue
     fi
     log "inject pid=$pid"
     python3 "$INJECTOR" --pid "$pid" --lib "$LIB" >> "$LOG" 2>&1
