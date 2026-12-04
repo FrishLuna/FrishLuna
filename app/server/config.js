@@ -32,6 +32,13 @@ export const DEFAULTS = {
   obServerToken: '',
   obServerReverse: [],
   obServerPost: [],
+  /**
+   * 多实例固定账号：进程 HOME → QQ 号。
+   * payload 刚登录时翻不到历史，get_login_info 会失败，两个号就会串 self_id
+   * （查 A 返回 B）。这里配上之后按 /proc/<pid>/environ 的 HOME 直接认主。
+   * 例：{ "/app": "2181445109", "/app/qq-acct2": "3998783585" }
+   */
+  uinByHome: {},
   /* 网络矩阵不设默认值：预置「有键的空矩阵」会被 start() 判成「用户显式禁用全部」，
      老配置升级后 OneBot 端口就不再按 obServerPort 自启。只有面板保存过矩阵才写此键。 */
   /** 访问令牌不在这里：见 data/auth.json（首次启动生成，打印到控制台） */
