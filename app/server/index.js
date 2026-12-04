@@ -21,6 +21,7 @@ import * as groups from './groups.js'
 import { toWatchNotice } from './protocol/onebot11.js'
 import * as msgid from './msgid.js'
 import { isDuplicate } from './dedupe.js'
+import * as pushHook from './push-webhook.js'
 
 const STARTED_AT = Date.now()
 const runtime = {
@@ -1353,6 +1354,7 @@ async function main () {
       network: cfg.obNetwork
     })
     bus.ok('onebot', '机器人对接服务已就绪（网络连接按下方矩阵逐个开启）' + (cfg.obServerToken ? '' : '（未设统一令牌，仅回环）'))
+    pushHook.announce()
   } catch (e) {
     bus.warn('onebot', '机器人对接服务启动失败: ' + (e && e.message ? e.message : e))
   }

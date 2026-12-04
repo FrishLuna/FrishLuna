@@ -12,6 +12,7 @@ import * as flash from './flash.js'
 import * as approval from './request-approval.js'
 import * as extended from './extended.js'
 import * as collection from './collection.js'
+import * as pushHook from './push-webhook.js'
 
 export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 11 事件
 
@@ -2092,6 +2093,8 @@ function broadcast (ev) {
     if (p.enable === false) continue
     try { postEv(p, ev) } catch { /* 错误在 postEv 里记日志 */ }
   }
+  /* 自定义 webhook（{type,data,ts} + X-Secret）：env 配置，与上面的标准上报并存 */
+  try { pushHook.push(ev && ev.post_type, ev) } catch { /* 推送失败不影响主流程 */ }
 }
 
 /** 恒定时间比较：令牌校验不能走 ===（逐字节短路，长度/前缀可被计时侧信道逐段猜出） */

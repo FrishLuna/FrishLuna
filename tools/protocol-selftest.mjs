@@ -630,5 +630,24 @@ console.log('[11] 媒体 rkey 类型推断（silk 语音不能签成图片）')
   const kindOf = (url, ext) => { const e = String(ext || extOf(url, '') || '').toLowerCase(); if (e === 'mp4') return 'video'; if (['amr', 'silk', 'slk', 'sil', 'mp3', 'wav'].includes(e)) return 'record'; return 'image' }
   ok(kindOf('https://x/a.silk') === 'record' && kindOf('https://x/a.mp4') === 'video' && kindOf('https://x/a.jpg') === 'image', 'kindOf 推断正确')
 }
+
+console.log('[12] 事件主动推送（webhook：{type,data,ts} + X-Secret，有限重试）')
+{
+  const fs12 = await import('node:fs')
+  const p12 = await import('node:path')
+  const u12 = await import('node:url')
+  const root12 = p12.join(p12.dirname(u12.fileURLToPath(import.meta.url)), '..')
+  const src = fs12.readFileSync(p12.join(root12, 'app/server/push-webhook.js'), 'utf8')
+  ok(/FRISH_PUSH_URL/.test(src) && /FRISH_PUSH_SECRET/.test(src), 'env 配置齐')
+  ok(/X-Secret/.test(src), '带 X-Secret 头')
+  ok(/MAX_RETRY/.test(src) && /MAX_QUEUE/.test(src), '有限重试 + 队列上限')
+  ok(!/axios/i.test(src), '零依赖（不用 axios）')
+  ok(/meta_event_type === 'heartbeat'/.test(src), '心跳默认过滤')
+  ok(/type: item\.t, data: item\.d, ts: Date\.now\(\)/.test(src), 'payload 形状 {type,data,ts}')
+  const ob12 = fs12.readFileSync(p12.join(root12, 'app/server/onebot-server.js'), 'utf8')
+  ok(/pushHook\.push\(ev && ev\.post_type/.test(ob12), 'broadcast 挂 webhook')
+  const ix12 = fs12.readFileSync(p12.join(root12, 'app/server/index.js'), 'utf8')
+  ok(/pushHook\.announce\(\)/.test(ix12), '启动打明示')
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
