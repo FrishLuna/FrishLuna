@@ -26,7 +26,7 @@ EXTRAS = {
     ],
     'linux-x64': [
         'payload/libfrishluna-payload.so',
-        # pkt 模块是 wrapper.node 的 RVA hook，Linux 侧没有对应偏移表，不随包分发
+        'payload/native/frishluna-pkt-linux.node',
     ],
 }
 
