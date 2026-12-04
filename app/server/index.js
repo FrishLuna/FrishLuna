@@ -532,12 +532,31 @@ async function onInbound (ev) {
 
 /** 向某个账号要一次登录信息，回填 uin/昵称（失败不重试，下次 ready 再来） */
 const identityTrying = new Set()
+/** UIN-BY-HOME-1204 按进程 HOME 查账号映射：payload 刚登录时翻不到历史，
+    认主会一直失败（两个号就会串 self_id）。多实例固定账号直接用配置兜底。 */
+function uinByHome (pid) {
+  try {
+    const envs = fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split(String.fromCharCode(0))
+    const home = (envs.find((l) => l.startsWith('HOME=')) || '').slice(5)
+    const map = load().uinByHome || {}
+    return Number(map[home] || 0) || 0
+  } catch { return 0 }
+}
+
 async function resolveIdentity (pid) {
   if (!pid || identityTrying.has(Number(pid))) return
   identityTrying.add(Number(pid))
   try {
     const r = await kernel.callOn(pid, 'get_login_info', {}, 12000)
-    if (!r.ok) return
+    if (!r.ok) {
+      const u = uinByHome(pid)
+      if (u) {
+        pool.setIdentity(pid, u, '')
+        if (pool.pid === Number(pid)) kernel.setSelfId(u)
+        bus.ok('account', '账号就绪（配置映射）：' + u + ' · pid=' + pid)
+      }
+      return
+    }
     let info = null
     try { info = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch {}
     const uin = Number(info && (info.uin || info.user_id)) || 0
