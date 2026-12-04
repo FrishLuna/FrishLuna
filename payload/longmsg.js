@@ -169,7 +169,19 @@
    * 发一条裸 SSO 包，回执走 takeRsp（无损）。
    * resolve { result, errMsg, raw }，raw 是字节数组（可能为 null：回执迟到）。
    */
+  /* SSO 回执是单槽缓存（取走即清），多个请求并发必串包：全局串行化，
+     qzone / longmsg 共用同一条链，避免 A 取到 B 的回执 */
+  function ssoSerialize (fn) {
+    var g = globalThis
+    var prev = g.__fl_sso_chain || Promise.resolve()
+    var next = prev.then(fn, fn)
+    g.__fl_sso_chain = next.then(function () {}, function () {})
+    return next
+  }
   function sendRaw (cmd, bytes) {
+    return ssoSerialize(function () { return doSendRaw(cmd, bytes) })
+  }
+  function doSendRaw (cmd, bytes) {
     needHook()
     var ms = needSession().getMsgService()
     if (!ms || typeof ms.sendSsoCmdReqByContend !== 'function') {

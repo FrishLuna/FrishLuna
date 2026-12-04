@@ -29,14 +29,19 @@ log() { echo "[inject-once $(date +%H:%M:%S)] $*" >> "$LOG" 2>/dev/null || true;
 login_window_up() {
   want="${1:-}"
   for id in $(xdotool search --onlyvisible --name '^QQ$' 2>/dev/null); do
-    if [ -n "$want" ]; then
-      wpid=$(xprop -id "$id" _NET_WM_PID 2>/dev/null | grep -o '[0-9]*$')
-      [ -n "$wpid" ] && [ "$wpid" != "$want" ] && continue
-    fi
     g=$(xdotool getwindowgeometry --shell "$id" 2>/dev/null) || continue
     eval "$g"
     # 登录窗 680x440；登录后的主窗口 960x640 不能误判成登录窗，否则永远 defer 不注入
-    [ "${WIDTH:-0}" -ge 600 ] && [ "${WIDTH:-0}" -le 800 ] && [ "${HEIGHT:-0}" -ge 380 ] && [ "${HEIGHT:-0}" -le 560 ] && return 0
+    [ "${WIDTH:-0}" -ge 600 ] && [ "${WIDTH:-0}" -le 800 ] && \
+      [ "${HEIGHT:-0}" -ge 380 ] && [ "${HEIGHT:-0}" -le 560 ] || continue
+    # 尺寸像登录窗，再看归属：别人的登录窗不管，归属不明时保守 defer
+    # （登录窗开着就注入会弄坏消息服务，宁可多等一轮）
+    if [ -n "$want" ]; then
+      wpid=$(xprop -id "$id" _NET_WM_PID 2>/dev/null | grep -o '[0-9]*$')
+      [ -z "$wpid" ] && return 0
+      [ "$wpid" != "$want" ] && continue
+    fi
+    return 0
   done
   return 1
 }

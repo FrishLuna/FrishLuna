@@ -212,7 +212,7 @@ export async function signUrl (rawUrl, { kind = 'image', isGroup = true } = {}) 
 }
 
 function extOf (url, fallback) {
-  const m = String(url || '').match(/\.(jpe?g|png|gif|webp|bmp|mp4|amr|slk|mp3|sil|wav)(?:[?&]|$)/i)
+  const m = String(url || '').match(/\.(jpe?g|png|gif|webp|bmp|mp4|amr|silk|slk|mp3|sil|wav)(?:[?&]|$)/i)
   return m ? m[1].toLowerCase() : fallback
 }
 
@@ -227,8 +227,18 @@ function sniffExt (buf) {
   return ''
 }
 
-/** 下载到本地。url 已签名或无需签名；name 可选（缺省按内容 md5 命名）。 */
-export async function downloadTo (signedUrl, { name, ext } = {}) {
+/* 从扩展名/URL 推断媒体种类：rkey 类型跟种类走，猜错就刷新也救不回来
+   （视频用图片 rkey → 恒 403）。kind 参数优先，其次显式 ext，最后 URL 后缀。 */
+function kindOf (url, ext) {
+  const e = String(ext || extOf(url, '') || '').toLowerCase()
+  if (e === 'mp4') return 'video'
+  if (e === 'amr' || e === 'silk' || e === 'slk' || e === 'sil' || e === 'mp3' || e === 'wav') return 'record'
+  return 'image'
+}
+
+/** 下载到本地。url 已签名或无需签名；name 可选（缺省按内容 md5 命名）。
+ *  kind 只在 rkey 失效重签时用到，调用方知道类型就传，省得瞎猜。 */
+export async function downloadTo (signedUrl, { name, ext, kind } = {}) {
   fs.mkdirSync(MEDIA_DIR, { recursive: true })
   let lastErr = null
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -249,7 +259,7 @@ export async function downloadTo (signedUrl, { name, ext } = {}) {
       if (mayBeRkey) {
         try {
           await rkey(true)
-          signedUrl = await signUrl(signedUrl.split('&rkey=')[0].split('?rkey=')[0], { kind: ext === 'mp4' ? 'video' : (ext === 'amr' || ext === 'slk' ? 'record' : 'image'), isGroup: true })
+          signedUrl = await signUrl(signedUrl.split('&rkey=')[0].split('?rkey=')[0], { kind: kind || kindOf(signedUrl, ext), isGroup: true })
         } catch (e) {
           throw new Error(`HTTP ${res.status}（刷新媒体凭据也失败：${e && e.message ? e.message : e}）`)
         }
@@ -439,16 +449,19 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
   }
 
   const signed = await signUrl(raw, { kind, isGroup })
+  /* 语音不一定 .amr（silk 常见），ext 算不准就让 downloadTo 按 kind 走 */
   const ext = kind === 'record' && /\.amr$/i.test(meta.name || '') ? 'amr'
     : (kind === 'video' ? 'mp4' : undefined)
-  const d = await downloadTo(signed, { name: meta.md5 || undefined, ext })
+  const d = await downloadTo(signed, { name: meta.md5 || undefined, ext, kind })
   return { file: d.path, url: signed, file_size: d.size, via: 'cdn', md5: meta.md5, file_name: meta.name }
 }
 
 /** download_file（OneBot）：下载任意签名 URL 到 data/media。 */
 export async function downloadFile ({ url } = {}) {
   if (!url) throw new Error('缺 url')
-  const signed = urlNeedsRkey(url) ? await signUrl(url, {}) : url
-  const d = await downloadTo(signed, {})
+  /* 任意 URL：从后缀猜种类，视频/语音也签对 rkey，否则失效后重签永远签错类型 */
+  const kind = kindOf(url)
+  const signed = urlNeedsRkey(url) ? await signUrl(url, { kind }) : url
+  const d = await downloadTo(signed, { kind })
   return { file: d.path, file_size: d.size, url: signed }
 }
