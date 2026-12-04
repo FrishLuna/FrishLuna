@@ -45,6 +45,7 @@ docker run -d --name frishluna \
 | `VNC_PASSWD` | `vncpasswd` | 扫码网页/VNC 的连接密码，**公网部署务必改** |
 | `FL_PANEL_PORT` | 5701 | 容器内面板端口 |
 | `FL_ONEBOT_PORT` | 5760 | 容器内 OneBot 端口 |
+| `FL_ONEBOT_HOST` | `127.0.0.1` | OneBot 监听地址。宿主或其他容器要连（脚本、面板、反向代理）必须设为 `0.0.0.0`，否则端口映射通了也连不上：docker-proxy 从容器 eth0 发起，打不进容器自己的回环 |
 | `SCREEN` | 1920x1080x16 | 虚拟桌面分辨率 |
 
 数据都在三个卷里：面板配置（`frishluna-data`）、QQ 登录态和聊天数据（`frishluna-qq-config` / `frishluna-qq-data`），容器删了重建也不丢。
