@@ -705,6 +705,23 @@ export function groupFriendsByCategory (rows) {
 /* 内核 elements → OneBot 11 段（get_msg / 历史消息共用）。
    elements 可能是数组本体（getMsg 整条 JSON），也可能是 JSON 字符串
    （msgHistory 每条 8KB 截断）。截断导致解析失败时如实标注，不装没事。 */
+/* NTQQ 的 at 是 textElement 的变体（atType=2 → @某人，atUid 才是真 QQ 号；
+   atType=1 → @全体）。历史/get_msg 这条路径原来只认顶层 atElement，
+   于是「@某人」整条退化成文本，客户端判断不出被 @。 */
+function elemAtSegment (e) {
+  const t = (e && e.textElement) || (e && e.atElement)
+  if (!t) return null
+  const atType = Number(t.atType)
+  const atUid = String(t.atUid ?? t.uin ?? '')
+  const atNt = String(t.atNtUid ?? t.uid ?? '')
+  const hasAt = atType > 0 || (atUid && atUid !== '0') || (atNt && atNt !== '0')
+  if (!hasAt) return null
+  const display = String(t.content || t.displayId || '').replace(/^@/, '')
+  if (atType === 1 || atUid === 'all' || atNt === 'all') return { type: 'at', data: { qq: 'all', display } }
+  const qq = (atUid && atUid !== '0') ? atUid : String(qqOf(atNt, atUid) || '')
+  return { type: 'at', data: { qq: qq || 'all', uid: atNt || undefined, display: display || undefined } }
+}
+
 function elemsToSegments (elements) {
   let els = elements
   if (typeof els === 'string') {
@@ -714,12 +731,10 @@ function elemsToSegments (elements) {
   const out = []
   for (const e of els) {
     if (!e) continue
+    const at = elemAtSegment(e)
+    if (at) { out.push(at); continue }
     if (e.textElement) out.push({ type: 'text', data: { text: String(e.textElement.content ?? '') } })
-    else if (e.atElement) {
-      const at = e.atElement
-      const qq = num(at.atUid) || qqOf(at.atNtUid, at.uin ?? at.atUid)
-      out.push({ type: 'at', data: { qq: String(qq || 0), uid: String(at.atNtUid ?? ''), display: String(at.displayId ?? '') } })
-    } else if (e.faceElement) out.push({ type: 'face', data: { id: String(e.faceElement.faceIndex ?? ''), text: String(e.faceElement.faceText ?? '') } })
+    else if (e.faceElement) out.push({ type: 'face', data: { id: String(e.faceElement.faceIndex ?? ''), text: String(e.faceElement.faceText ?? '') } })
     else if (e.picElement) {
       const pic = e.picElement
       out.push({ type: 'image', data: { file: String(pic.fileName ?? pic.fileUuid ?? ''), url: String(pic.originImageUrl ?? ''), file_size: num(pic.fileSize), width: num(pic.picWidth), height: num(pic.picHeight) } })

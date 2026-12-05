@@ -17,15 +17,41 @@ const UNSUPPORTED_PLACEHOLDER = {
 }
 
 /** 内核单个 element → OneBot 11 段。认不出的给 [未知类型:x] 占位，绝不丢段。 */
-function kernelElementToSegment (el) {
+/* NTQQ 的 at 是 textElement 的变体，靠 atType 区分。实测内核语义：
+     atType=0 → 普通文本（atUid='0'、atNtUid=''）
+     atType=2 → @指定某人（真 QQ 号在 atUid，uid 在 atNtUid）
+     atType=1 → @全体成员（atUid='0'）
+   旧代码把 2 当 @全体、1 当 @某人，正好反了：群里 @ 机器人时输出
+   `{type:'at',data:{qq:'all'}}`，真号被丢在 atNtUid 里没人看，客户端拿
+   `qq === 自己号` 一比永远不成立 —— 「群里 @ 没反应」就是这么来的。 */
+function atSegmentOf (el, deps) {
+  const t = (el && el.textElement) || (el && el.atElement)
+  if (!t) return null
+  const atType = Number(t.atType)
+  const atUid = String(t.atUid ?? t.uin ?? '')
+  const atNt = String(t.atNtUid ?? t.uid ?? '')
+  const hasAt = atType > 0 || (atUid && atUid !== '0') || (atNt && atNt !== '0')
+  if (!hasAt) return null
+  const display = String(t.content || t.displayId || '').replace(/^@/, '')
+  if (atType === 1 || atUid === 'all' || atNt === 'all') return { type: 'at', data: { qq: 'all', display } }
+  let qq = (atUid && atUid !== '0') ? atUid : ''
+  if (!qq && atNt && deps && typeof deps.toQq === 'function') {
+    const v = deps.toQq(atNt)
+    if (v) qq = String(v)
+  }
+  return { type: 'at', data: { qq: qq || 'all', uid: atNt || undefined, display: display || undefined } }
+}
+
+function kernelElementToSegment (el, deps) {
   if (!el || typeof el !== 'object') return null
   if (el.textElement && typeof el.textElement.content === 'string') {
-    const t = el.textElement
-    if (Number(t.atType) > 0) {
-      const target = Number(t.atType) === 1 ? (t.atNtUid || t.atUid || '') : 'all'
-      return { type: 'at', data: { qq: Number(t.atType) === 2 ? 'all' : target } }
-    }
-    return { type: 'text', data: { text: t.content } }
+    const at = atSegmentOf(el, deps)
+    if (at) return at
+    return { type: 'text', data: { text: el.textElement.content } }
+  }
+  if (el.atElement) {
+    const at = atSegmentOf(el, deps)
+    if (at) return at
   }
   if (el.picElement) {
     const p = el.picElement
@@ -59,9 +85,9 @@ function kernelElementToSegment (el) {
 export function toMessageEvent (msg, deps) {
   if (!msg) return null
   const elements = msg.msgElements || msg.elements || []
-  const message = elements.map(kernelElementToSegment).filter(Boolean)
+  const message = elements.map((el) => kernelElementToSegment(el, deps)).filter(Boolean)
   const raw = message.map((s) => s.type === 'text' ? s.data.text
-    : s.type === 'at' ? `@${s.data.qq}` : `[${s.type}]`).join('')
+    : s.type === 'at' ? `[CQ:at,qq=${s.data.qq}]` : `[${s.type}]`).join('')
   const isGroup = Number(msg.chatType) === 2
   /* 入站自带真 QQ 号就直接用，别依赖 uidmap 是否已经学到这条映射 */
   const userQq = Number(msg.senderUin) > 0
