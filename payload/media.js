@@ -10,6 +10,7 @@
   var fs = nodeReq('fs')
   var http = nodeReq('http')
   var crypto = nodeReq('crypto')
+  var https = nodeReq('https')   /* [IMG-B64-1205] 图片直链下载 */
 
   function varint (n) {
     var out = []
@@ -131,11 +132,19 @@
 
   function takeRaw () {
     var hm = globalThis.__fl_napi2native
+    /* [PKT-LOAD-1205] Linux 下模块叫 frishluna-pkt-linux.node，硬写 frishluna-pkt.node 永远加载失败
+       → takeRsp 恒 null → 图片/视频/文件全报「没有拿到响应数据」。先问 ops 的加载器（它认平台名） */
+    if (!hm) {
+      var ops0 = globalThis.__fl_ops
+      if (ops0 && typeof ops0.ensureHook === 'function') { try { ops0.ensureHook() } catch (e) {} }
+      hm = globalThis.__fl_napi2native
+    }
     if (!hm && typeof process !== 'undefined' && process.mainModule) {
       try {
         var p = nodeReq('path')
         var dir = typeof __fl_dir === 'string' ? __fl_dir : ''
-        if (p && dir) hm = process.mainModule.require(p.resolve(dir, 'native', 'frishluna-pkt.node'))
+        var fname = process.platform === 'linux' ? 'frishluna-pkt-linux.node' : 'frishluna-pkt.node'
+        if (p && dir) hm = process.mainModule.require(p.resolve(dir, 'native', fname))
       } catch (e) {}
     }
     if (!hm || typeof hm.takeRsp !== 'function') return null
@@ -1156,6 +1165,44 @@
     return peerUidFor(key)
   }
 
+  /* [IMG-B64-1205] 图片源统一取字节：base64:// 内联、http(s) 直链下载、容器内路径直读。
+     桥在宿主上、容器看不见宿主盘 —— 只认本地路径等于把图片消息整条堵死。 */
+  function imageBytesOf (p) {
+    if (/^base64:\/\//i.test(p)) {
+      try { return Promise.resolve(Buffer.from(p.slice(9), 'base64')) }
+      catch (e) { return Promise.reject(new Error('图片 base64 解码失败')) }
+    }
+    if (/^https?:\/\//i.test(p)) return httpBytesOf(p, 0)
+    if (!p || !fs.existsSync(p)) return Promise.reject(new Error('图片不存在：' + p))
+    try { return Promise.resolve(fs.readFileSync(p)) } catch (e) { return Promise.reject(new Error('读图片失败：' + e.message)) }
+  }
+
+  function httpBytesOf (url, depth) {
+    if (depth > 4) return Promise.reject(new Error('图片直链跳转过多'))
+    return new Promise(function (ok, fail) {
+      var mod = /^https:/i.test(url) ? (https || http) : http
+      if (!mod) return fail(new Error('缺少网络模块'))
+      var req = mod.get(url, { headers: { 'User-Agent': 'Mozilla/5.0 FrishLuna' } }, function (res) {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume()
+          try { return ok(httpBytesOf(new URL(res.headers.location, url).toString(), depth + 1)) } catch (e) { return fail(e) }
+        }
+        if (res.statusCode !== 200) { res.resume(); return fail(new Error('图片直链 HTTP ' + res.statusCode)) }
+        var bufs = []
+        var size = 0
+        res.on('data', function (c) {
+          size += c.length
+          if (size > 30 * 1024 * 1024) { try { req.destroy() } catch (e) {} ; return fail(new Error('图片超过 30MB')) }
+          bufs.push(c)
+        })
+        res.on('end', function () { ok(Buffer.concat(bufs)) })
+        res.on('error', fail)
+      })
+      req.on('error', fail)
+      req.setTimeout(30000, function () { try { req.destroy() } catch (e) {} ; fail(new Error('图片直链下载超时')) })
+    })
+  }
+
   API.sendRich = function (a) {
     a = a || {}
     if (!fs || !crypto || !http) return Promise.reject(new Error('运行环境缺少文件/网络模块'))
@@ -1178,17 +1225,18 @@
         if (!s || s.type !== 'image') return
         chain = chain.then(function () {
           var p = String(s.path || s.file || '')
-          if (!p || !fs.existsSync(p)) throw new Error('图片不存在：' + p)
-          var bytes = fs.readFileSync(p)
-          if (!bytes.length) throw new Error('图片是空文件')
-          if (bytes.length > 30 * 1024 * 1024) throw new Error('图片体积超过 30MB 限制，请压缩后重试')
-          return prepareImage({
-            bytes: bytes,
-            name: String(s.name || nodeReq('path').basename(p)),
-            summary: s.summary || '[图片]',
-            isGroup: peer.isGroup,
-            id: peer.id,
-            peerUid: peer.peerUid
+          /* [IMG-B64-1205] base64:// 与 http(s) 直链都收，不再要求容器内路径 */
+          return imageBytesOf(p).then(function (bytes) {
+            if (!bytes.length) throw new Error('图片是空文件')
+            if (bytes.length > 30 * 1024 * 1024) throw new Error('图片体积超过 30MB 限制，请压缩后重试')
+            return prepareImage({
+              bytes: bytes,
+              name: String(s.name || (/^[a-z]+:\/\//i.test(p) ? 'image.jpg' : nodeReq('path').basename(p))),
+              summary: s.summary || '[图片]',
+              isGroup: peer.isGroup,
+              id: peer.id,
+              peerUid: peer.peerUid
+            })
           }).then(function (ap) { applies[i] = ap; applyCount++; return ap })
         })
       })

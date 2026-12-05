@@ -261,6 +261,8 @@ export async function getMsgList ({ target_uin: targetUin, pos = 0, num = 20 } =
   }
   assertCode(reply, '说说列表')
   const list = reply.msglist
+  /* [QQ-MEDIA-TIMEOUT-1205] 一条都没发过时网关回 msglist:null（code 仍是 0）—— 空列表不是失败 */
+  if (!Array.isArray(list) && !list && Number(reply.code ?? 0) === 0) return { total: 0, msglist: [] }
   if (!Array.isArray(list)) {
     throw new Error(`拉取说说列表失败：返回内容不是预期结构（cookie 可能已过期）: ${text.slice(0, 200)}`)
   }
