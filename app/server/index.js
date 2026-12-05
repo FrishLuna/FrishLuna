@@ -389,7 +389,7 @@ function qqOfUid (uid) {
 
 /** 归一化事件 → OneBot notice：派发 + 落库，返回派发出去的那条（没映射就 null） */
 function emitWatchNotice (w) {
-  const e = toWatchNotice({ ...w, selfId: kernel.getSelfId() })
+  const e = toWatchNotice({ ...w, selfId: w.selfId || kernel.getSelfId() })   /* [POKE-IN-1205] 多账号：sysmsg 自带 self_id 优先 */
   if (!e) return null
   kernel.pushNotice(e)
   try {
@@ -414,6 +414,13 @@ function onWatchEvent (ev) {
     }).join(' ')
     bus.debug('watch', `系统消息 ${ev.bytes}B${ev.cut ? '(截断)' : ''} → ${brief}`)
     if (ev.err) bus.warn('watch', '系统消息解码失败: ' + ev.err)
+    return
+  }
+
+  /* 0.5) 拍一拍（sysmsg 里捞出来的，见 watch.js pokeOfSysmsg） */
+  if (kind === 'poke') {
+    const n = emitWatchNotice({ kind: 'poke', group, user: ev.from, target: ev.to, at: ev.at, selfId: ev.selfId })
+    if (n) bus.info('watch', `${group ? '群 ' + group + ' ' : ''}${ev.from} 拍了拍 ${ev.to}${ev.action ? '（' + ev.action + '）' : ''}`)
     return
   }
 
