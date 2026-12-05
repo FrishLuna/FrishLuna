@@ -18,8 +18,9 @@ export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 1
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const HEARTBEAT_MS = 30000
-const WS_MAX_FRAME = 1 << 20
-const WS_MAX_MESSAGE = 4 << 20
+/* [BIGBODY-1205] 同上：桥用 WS 发图片消息时单帧就是整个 base64，1MB 帧上限会直接断连 */
+const WS_MAX_FRAME = 16 << 20
+const WS_MAX_MESSAGE = 16 << 20
 /** 监听地址：容器/服务器部署时用 FL_ONEBOT_HOST 覆盖为 0.0.0.0 */
 const LISTEN_HOST = process.env.FL_ONEBOT_HOST || '127.0.0.1'
 
@@ -2149,7 +2150,8 @@ function crossSite (req) {
   return !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(origin)
 }
 
-function readBody (req, limit = 1 << 20) {
+/* [BIGBODY-1205] 图片以 base64 内联时体积膨胀 4/3，1MB 上限会让 1.9MB 的图直接 socket hang up */
+function readBody (req, limit = 16 << 20) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
