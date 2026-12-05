@@ -147,10 +147,19 @@
         if (p && dir) hm = process.mainModule.require(p.resolve(dir, 'native', fname))
       } catch (e) {}
     }
-    if (!hm || typeof hm.takeRsp !== 'function') return null
-    var t = hm.takeRsp()
+    /* [PKT-TAKERECV-1205] Linux 版 native 模块导出的是 takeRecv，不是 takeRsp。
+       只认 takeRsp 等于回执永远取不到 → 上传申请拿不到 uKey → 图片/视频/文件全断。
+       longmsg.js / qzone.js 早就兼容了双名，media.js 漏了。 */
+    var take = null
+    if (hm) {
+      if (typeof hm.takeRsp === 'function') take = hm.takeRsp
+      else if (typeof hm.takeRecv === 'function') take = hm.takeRecv
+    }
+    if (!take) return null
+    var t = take.call(hm)
     if (typeof t === 'string' && t.length) return Buffer.from(t, 'latin1')
     if (Buffer.isBuffer(t) && t.length) return t
+    if (t && typeof t.length === 'number' && t.length) return Buffer.from(t)
     return null
   }
 

@@ -1130,8 +1130,15 @@
             var raw = null
             try {
               var hm = nativeHookMod()
-              if (hm && typeof hm.takeRsp === 'function') {
-                var t = hm.takeRsp()
+              /* [PKT-TAKERECV-1205] Linux 版导出 takeRecv；只认 takeRsp 永远取不到回执 */
+              var __take = null
+              if (hm) {
+                if (typeof hm.takeRsp === 'function') __take = hm.takeRsp
+                else if (typeof hm.takeRecv === 'function') __take = hm.takeRecv
+              }
+              if (__take) {
+                var t = __take.call(hm)
+                if (t && typeof t.length === 'number' && !Buffer.isBuffer(t) && typeof t !== 'string' && t.length) t = Buffer.from(t)
                 /* takeRsp 回的是 latin1 字符串（每字符 = 一个字节），还原成 Buffer */
                 if (typeof t === 'string' && t.length) raw = Buffer.from(t, 'latin1')
                 else if (Buffer.isBuffer(t)) raw = t
