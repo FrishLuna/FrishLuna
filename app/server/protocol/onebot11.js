@@ -168,6 +168,16 @@ export function toWatchNotice (w) {
       return { post_type: 'notice', notice_type: 'group_increase', ...head, sub_type: w.sub_type || 'approve', group_id: gid, user_id: uid, operator_id: op || uid }
     case 'group_decrease':
       return { post_type: 'notice', notice_type: 'group_decrease', ...head, sub_type: w.sub_type || 'leave', group_id: gid, user_id: uid, operator_id: op || uid }
+    case 'poke':
+      return {
+        post_type: 'notice',
+        notice_type: 'notify',
+        ...head,
+        sub_type: 'poke',
+        group_id: gid || undefined,
+        user_id: Number(w.user) || 0,
+        target_id: Number(w.target) || 0
+      }
     case 'group_admin':
       return { post_type: 'notice', notice_type: 'group_admin', ...head, sub_type: w.sub_type || 'set', group_id: gid, user_id: uid }
     case 'group_card':

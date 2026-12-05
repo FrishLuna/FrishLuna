@@ -328,6 +328,35 @@
     return { bytes: bytes.length, tree: tree, cut: budget.n <= 0 }
   }
 
+  /* [POKE-IN-1205] 拍一拍走 sysmsg：tree.3 是 map<string,string> 形式的 protobuf 文本，
+     带 uin_str1（戳人者）/ uin_str2（被戳者）/ action_str（拍了拍）/ suffix_str。
+     QQ 不把它推成 message 的 at 元素，也不是 grayTip 的 xml，只能从这里捞。 */
+  function pokeOfSysmsg (tree) {
+    if (!tree || !tree[3]) return null
+    var s = typeof tree[3] === 'string' ? tree[3] : json(tree[3], 4000)
+    if (!s || s.indexOf('action_str') < 0) return null
+    function num (k) {
+      var m = new RegExp(k + '\\x12[\\s\\S]{0,2}?(\\d{5,12})').exec(s)
+      return m ? m[1] : ''
+    }
+    function str (k) {
+      var m = new RegExp(k + '\\x12[\\s\\S]{0,2}?([^\\x00-\\x1f]{0,60})').exec(s)
+      return m ? m[1].trim() : ''
+    }
+    var from = num('uin_str1')
+    var to = num('uin_str2')
+    if (!from || !to) return null
+    var g = tree[1] || {}
+    return {
+      from: from,
+      to: to,
+      group: String(g[1] || g['1'] || ''),
+      selfId: String(g[5] || g['5'] || ''),
+      action: str('action_str'),
+      suffix: str('suffix_str')
+    }
+  }
+
   function dispatch (name, args) {
     var t = Date.now()
     var rec = W.names[name]
@@ -348,6 +377,11 @@
       W.kinds.sysmsg = (W.kinds.sysmsg || 0) + 1
       W.recent.push({ kind: 'sysmsg', at: t, n: d.bytes })
       if (W.recent.length > RING) W.recent.shift()
+      try {
+        var pk = pokeOfSysmsg(d.tree)
+        if (pk) emit({ evt: 'watch', kind: 'poke', group: pk.group, from: pk.from, to: pk.to,
+                       action: pk.action, suffix: pk.suffix, selfId: pk.selfId, at: t })
+      } catch (e) { err('poke-sysmsg', e) }
       emit({ evt: 'watch', kind: 'sysmsg', at: t, bytes: d.bytes, tree: d.tree, cut: d.cut, err: d.err })
       return
     }
