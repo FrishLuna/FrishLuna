@@ -601,7 +601,8 @@ export function unidirectionalReqHex (uin) {
 export function parseUnidirectional (bodyHex) {
   const top = flash.rd(Buffer.from(String(bodyHex || ''), 'hex'))
   const json = top.str(4)
-  if (!json) throw new Error('单向好友名单返回为空')
+  /* 响应体在但没有名单字段 = 真的没有单向好友，不是错误 */
+  if (!json) return { friends: [] }
   const d = JSON.parse(json)
   return { friends: Array.isArray(d.rpt_block_list) ? d.rpt_block_list : [] }
 }

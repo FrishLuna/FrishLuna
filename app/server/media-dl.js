@@ -422,6 +422,9 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
           NTV2_LAST = ''
         } catch (e) {
           NTV2_LAST = String(e.message || e)
+          /* 1406/1407 是图片族 appid，语音/视频拿去拼会被回 appid is not match，
+             拿它兜底只会把真实原因（元素缺 md5/fileUuid）盖掉 */
+          if (kind !== 'image') throw new Error('NTV2 取直链失败（' + kind + '）：' + NTV2_LAST)
           if (!meta.fileUuid) throw new Error('NTV2 取直链失败：' + NTV2_LAST)
           raw = '/download?appid=' + (isGroup ? 1407 : 1406) + '&fileid=' + encodeURIComponent(meta.fileUuid)
         }
