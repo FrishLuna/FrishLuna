@@ -943,12 +943,22 @@
           return fBytes(1, cat(fBytes(1, cat(fUInt(1, 1), fStr(2, ipStr(x.ip)))), fUInt(2, x.port)))
         })))
       }
-      function videoExtend (uKey2, uuid2, sha1Buf) {
+      /* 11 = NTV2RichMediaHighwayExt 的 hash 段：repeated{1: 每块 sha1}。
+         传整体 sha1 只有单块文件（小视频）对得上；多块会被服务端判校验失败、
+         文件不登记，客户端就显示「视频已过期」。 */
+      function sha1BlocksOf (buf) {
+        var out = []
+        for (var off = 0; off < buf.length; off += BLOCK) {
+          out.push(crypto.createHash('sha1').update(buf.subarray(off, Math.min(off + BLOCK, buf.length))).digest())
+        }
+        return cat.apply(null, out.map(function (b) { return fBytes(1, Array.from(b)) }))
+      }
+      function videoExtend (uKey2, uuid2, sha1BlocksCat) {
         var parts = [fStr(1, uuid2), fStr(2, uKey2)]
         var n = netPart()
         if (n) parts.push(n)
         bodies.forEach(function (bb) { parts.push(fBytes(6, bb)) })
-        parts.push(fUInt(10, BLOCK), fBytes(11, fBytes(1, Array.from(sha1Buf))))
+        parts.push(fUInt(10, BLOCK), fBytes(11, sha1BlocksCat))
         return cat.apply(null, parts)
       }
 
@@ -960,12 +970,12 @@
           putAll(session, {
             uin: self, cmdId: isGroup ? 1005 : 1001,
             bytes: bytes, md5Hex: md5Hex,
-            extend: videoExtend(uKey, uuids[0], crypto.createHash('sha1').update(bytes).digest())
+            extend: videoExtend(uKey, uuids[0], sha1BlocksOf(bytes))
           }, { refresh: highwaySession }),
           putAll(session, {
             uin: self, cmdId: isGroup ? 1006 : 1002,
             bytes: thumb, md5Hex: thumbMd5Hex,
-            extend: videoExtend(thumbUKey || uKey, uuids[1], crypto.createHash('sha1').update(thumb).digest())
+            extend: videoExtend(thumbUKey || uKey, uuids[1], sha1BlocksOf(thumb))
           }, { refresh: highwaySession })
         ]
         return Promise.all(puts).then(function (pr) {
