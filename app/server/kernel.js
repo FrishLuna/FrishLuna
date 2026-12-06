@@ -427,6 +427,12 @@ function translate (action, params) {
       return { name: 'essenceList', args: { id: String(p.group_id ?? '') } }
     case 'get_group_system_msg':
       return { name: 'groupNotify', args: {} }
+    case 'qun_banner_notice':
+      return { name: 'qunBannerNotice', args: { id: String(p.group_id ?? '') } }
+
+    case 'qun_notice_list':
+      return { name: 'qunNoticeList', args: { id: String(p.group_id ?? ''), start: Number(p.start ?? 0) || 0, count: Number(p.count ?? 20) || 20 } }
+
     case 'get_group_album_list':
       return { name: 'albumMain', args: { id: String(p.group_id ?? '') } }
     /* 合并转发：节点上传走 SsoSendLongMsg 裸包，卡片走 sendMsg+arkElement

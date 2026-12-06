@@ -799,6 +799,36 @@
     })
   }
 
+  /* 群公告列表：内核 getAlbumService().getQunNoticeList（4 参，最后一个是过滤函数），
+     不走群官网 cookie。返回 JSON 串由 app 侧裁剪。 */
+  /* 群公告横幅入口（getAlbumService().getBannerAndNotice）：普通成员可能可读，
+     参数形态未知，按多形态试 */
+  OPS.qunBannerNotice = function (a) {
+    var al = svc('getAlbumService')
+    var id = String((a && a.id) || '')
+    if (!id) throw new Error('缺少群号')
+    return callVariants('getBannerAndNotice', [
+      function () { return al.getBannerAndNotice(id, function () { return true }) },
+      function () { return al.getBannerAndNotice({ groupCode: id, groupUin: id }, function () { return true }) },
+      function () { return al.getBannerAndNotice(id) }
+    ])
+  }
+
+  OPS.qunNoticeList = function (a) {
+    var al = svc('getAlbumService')
+    var id = String((a && a.id) || '')
+    if (!id) throw new Error('缺少群号')
+    var start = Number((a && a.start) || 0)
+    var count = Number((a && a.count) || 20)
+    return new Promise(function (resolve, reject) {
+      var p = null
+      try { p = al.getQunNoticeList(id, start, count, function () { return true }) } catch (e) { return reject(new Error('getQunNoticeList：' + (e && e.message))) }
+      if (!p || typeof p.then !== 'function') return reject(new Error('获取群公告失败：QQ 暂无响应'))
+      p.then(function (r) { resolve(JSON.stringify(r).slice(0, 40000)) },
+        function (e) { reject(new Error('获取群公告被拒绝：' + ((e && e.message) || e))) })
+    })
+  }
+
   OPS.emojiLike = function (a) {
     var ms = svc('getMsgService')
     var peer = String((a && a.id) || '')
