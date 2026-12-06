@@ -867,8 +867,9 @@
     var meta = probeMp4(bytes)
     var name = String(a.name || nodeReq('path').basename(path) || (md5Hex + '.mp4'))
 
-    /* 1) 上传申请（双子文件） */
-    var common = cat(fUInt(1, 1), fUInt(2, 100))
+    /* 1) 上传申请（双子文件）：视频 reqHead.common.requestId=3，
+       用图片的 1 会被服务端当非法子协议直接回 170019003 */
+    var common = cat(fUInt(1, 3), fUInt(2, 100))
     var scene = cat(
       fUInt(101, 2), fUInt(102, 2), fUInt(200, isGroup ? 2 : 1),
       isGroup

@@ -939,10 +939,14 @@ export const ACTION_ALIASES = {
 
 /* [QQ-MEDIA-TIMEOUT-1205] 图片/视频/语音要经 QQ 侧上传+转码，15s 常不够（实测 176KB 图连发两次都撞 1401 超时）→ 按消息类型放宽；纯文本仍 15s，别把真故障拖成半分钟 */
 function mediaTimeoutOf (action, params) {
-  if (!/^send_/.test(String(action))) return 15000
+  const a = String(action)
+  /* 视频/文件是分片上传：40MB 要几分钟，60000 会半途判超时（消息其实还在传） */
+  if (/^(send_video|send_file|upload_group_file)$/.test(a)) return 300000
+  if (!/^send_/.test(a)) return 15000
   let flat = ''
   try { flat = JSON.stringify((params && params.message) ?? '') } catch { flat = '' }
-  return /"type":\s*"(image|video|record|file)"/.test(flat) ? 60000 : 15000
+  if (/"type":\s*"(video|file)"/.test(flat)) return 300000
+  return /"type":\s*"(image|record)"/.test(flat) ? 60000 : 15000
 }
 
 async function handleActionInner (action, params, echo) {
@@ -2083,7 +2087,7 @@ async function handleActionInner (action, params, echo) {
 
   /* 多账号：客户端带 self_id 就路由到那个账号，不带就当前账号 */
   const r = params && params.self_id
-    ? await kernel.callOn(params.self_id, action, params)
+    ? await kernel.callOn(params.self_id, action, params, mediaTimeoutOf(action, params))
     : await kernel.call(action, params, mediaTimeoutOf(action, params))   /* [QQ-MEDIA-TIMEOUT-1205] 媒体放宽到 60s */
   if (r.ok) {
     let data
