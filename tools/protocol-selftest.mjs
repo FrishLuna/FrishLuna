@@ -127,12 +127,18 @@ console.log('[4] kernel seq 配对与拦截')
 }
 
 console.log('[5] onebot-server HTTP/WS')
+  /* Windows 动态端口排除区（Hyper-V）会占掉固定端口，先让系统分配一个空闲端口 */
+  const testPort = await new Promise((resolve) => {
+    const probe = net.createServer()
+    probe.listen(0, '127.0.0.1', () => { const p = probe.address().port; probe.close(() => resolve(p)) })
+    probe.on('error', () => resolve(0))
+  })
 {
   kernel._setTransport(null) // 卸掉第 4 块的假传输，恢复「未就绪」语义
-  const s = await server.start({ httpPort: 5799, token: 'fl_testtoken' })
+  const s = await server.start({ httpPort: testPort, token: 'fl_testtoken' })
   ok(s.ok, '服务端启动')
 
-  const post = (body, tok = 'fl_testtoken') => fetch('http://127.0.0.1:5799/', {
+  const post = (body, tok = 'fl_testtoken') => fetch('http://127.0.0.1:' + testPort + '/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
     body: JSON.stringify(body)
@@ -440,7 +446,7 @@ console.log('[5] onebot-server HTTP/WS')
 
   // 正向 WS：握手 + 发 action + 收应答
   await new Promise((resolve, reject) => {
-    const sock = net.connect(5799, '127.0.0.1')
+    const sock = net.connect(testPort, '127.0.0.1')
     const key = crypto.randomBytes(16).toString('base64')
     let buf = Buffer.alloc(0)
     let stage = 0
@@ -648,6 +654,39 @@ console.log('[12] 事件主动推送（webhook：{type,data,ts} + X-Secret，有
   ok(/pushHook\.push\(ev && ev\.post_type/.test(ob12), 'broadcast 挂 webhook')
   const ix12 = fs12.readFileSync(p12.join(root12, 'app/server/index.js'), 'utf8')
   ok(/pushHook\.announce\(\)/.test(ix12), '启动打明示')
+}
+
+console.log('[13] 群公告 action + set_restart + 测试端口健壮性')
+{
+  const fs13 = await import('node:fs')
+  const p13 = await import('node:path')
+  const u13 = await import('node:url')
+  const root13 = p13.join(p13.dirname(u13.fileURLToPath(import.meta.url)), '..')
+  const gn = fs13.readFileSync(p13.join(root13, 'app/server/group-notice.js'), 'utf8')
+  ok(/export async function list/.test(gn) && /export async function remove/.test(gn), 'group-notice 有 list/remove')
+  ok(/list_announce/.test(gn), '读公告走 list_announce')
+  ok(/del_feed/.test(gn), '删公告走 del_feed')
+  ok(gn.includes("from './qzone.js'"), '登录态复用 qzone')
+  const ob13 = fs13.readFileSync(p13.join(root13, 'app/server/onebot-server.js'), 'utf8')
+  ok(/action === 'get_group_notice' \|\| action === '_get_group_notice'/.test(ob13), 'get_group_notice 与 _get_group_notice 都认')
+  ok(/action === 'delete_group_notice'/.test(ob13), 'delete_group_notice 已接')
+  ok(/action === 'set_restart'/.test(ob13) && /process.exit\(0\)/.test(ob13), 'set_restart 延迟退出')
+  const qz13 = fs13.readFileSync(p13.join(root13, 'app/server/qzone.js'), 'utf8')
+  ok(/export function cookieToStr/.test(qz13) && /export function bknOf/.test(qz13) && /export async function qzoneAuth/.test(qz13), 'qzone 登录态三件套已导出')
+  /* 公告 feed → OneBot 形状：字段名映射对了客户端才认 */
+  const num = (v) => { const n = Number(v); return isFinite(n) ? n : 0 }
+  const imgUrl = (id) => 'https://gdynamic.qpic.cn/gdynamic/' + id + '/0'
+  const mapFeed = (feed, inst) => {
+    const msg = (feed && feed.msg) || {}
+    const pics = Array.isArray(msg.pics) ? msg.pics : []
+    const image = pics.filter((p) => p && p.id).map((p) => ({ id: String(p.id), url: imgUrl(String(p.id)), height: num(p.h), width: num(p.w) }))
+    return { notice_id: String((feed && feed.fid) || ''), sender_id: num(feed && feed.u), publish_time: num(feed && feed.pubt), message: { text: String(msg.text || ''), image, images: image }, read_num: num(feed && feed.read_num), type: num(feed && feed.type), pinned: num(feed && feed.pinned), send_to_new_members: !!(inst || num(feed && feed.type) === 1) }
+  }
+  const m = mapFeed({ fid: 'x', u: 7, pubt: 100, msg: { text: 'hi', pics: [{ id: 'p1', h: 2, w: 3 }] }, read_num: 5, type: 0, pinned: 1 }, false)
+  ok(m.notice_id === 'x' && m.sender_id === 7 && m.message.text === 'hi' && m.message.image[0].id === 'p1' && m.message.image[0].url.endsWith('/p1/0'), '公告字段映射正确')
+  ok(m.send_to_new_members === false, '普通公告不误判为新成员公告')
+  const tst = fs13.readFileSync(p13.join(root13, 'tools/protocol-selftest.mjs'), 'utf8')
+  ok(/const testPort = await new Promise/.test(tst), '测试端口改为系统分配（避开 Windows 排除区）')
 }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

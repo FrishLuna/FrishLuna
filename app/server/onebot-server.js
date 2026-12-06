@@ -13,6 +13,7 @@ import * as approval from './request-approval.js'
 import * as extended from './extended.js'
 import * as collection from './collection.js'
 import * as pushHook from './push-webhook.js'
+import * as groupNotice from './group-notice.js'
 
 export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 11 事件
 
@@ -1876,6 +1877,33 @@ async function handleActionInner (action, params, echo) {
       /* 节点信息原样给出（fileUuid/fileSize/时长）；下载 URL 需要媒体 rkey，暂不提供 */
       return base('ok', 0, { node: d.node, polls: d.polls, status: d.status }, '')
     } catch (e) { return base('failed', 1500, null, 'AI 语音响应解析失败：' + String(e.message || e)) }
+  }
+
+  /* 群公告：读列表 / 删一条（网页接口，复用空间登录态）；发送走内核 OIDB */
+  if (action === 'get_group_notice' || action === '_get_group_notice') {
+    try {
+      const r = await groupNotice.list({ group_id: params.group_id, start: params.start, count: params.count })
+      return base('ok', 0, { notices: r.notices }, '')
+    } catch (e) {
+      const m = String((e && e.message) || e)
+      /* 群官网要网页登录态：旁挂方式的 cookie 会被回 no login / bkn error，给明确引导而不是甩原始错误 */
+      if (/no login|bkn error|skey type/i.test(m)) return base('failed', 1400, null, '读群公告需要 qun.qq.com 网页登录态，当前登录方式拿不到；可用浏览器登录该群官网后手动注入 cookie，或改用支持网页登录的协议端')
+      return base('failed', 1500, null, m)
+    }
+  }
+  if (action === 'delete_group_notice') {
+    try {
+      await groupNotice.remove({ group_id: params.group_id, notice_id: params.notice_id || params.fid })
+      return base('ok', 0, null, '')
+    } catch (e) {
+      return base('failed', 1500, null, String((e && e.message) || e))
+    }
+  }
+  /* 重启：回执先发出去，延迟退出，supervisor 负责拉起 */
+  if (action === 'set_restart') {
+    const delay = Math.min(5000, Math.max(0, Number(params.delay) || 300))
+    setTimeout(() => { try { process.exit(0) } catch (e) {} }, delay)
+    return base('ok', 0, null, '')
   }
 
   if (action === 'send_group_ai_record') {

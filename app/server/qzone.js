@@ -19,14 +19,14 @@ function formOf (pairs) {
   return sp
 }
 
-function cookieToStr (jar) {
+export function cookieToStr (jar) {
   const parts = []
   for (const key of Object.keys(jar)) parts.push(key + '=' + jar[key])
   return parts.join('; ')
 }
 
 /** bkn = djb2(5381) 取低 31 位，网页端 g_tk 口径。p_skey 优先，缺了退回 skey。 */
-function bknOf (jar) {
+export function bknOf (jar) {
   const key = jar.p_skey || jar.skey || ''
   let h = 5381
   for (const ch of key) h += (h << 5) + ch.charCodeAt(0)
@@ -86,9 +86,9 @@ function jumpCookies (url, depth = 0, jar = {}) {
 /** cookie 三件套（uin + skey + p_skey）缓存 10 分钟；clientKey 本身 30 分钟有效。 */
 let jarCache = { jar: null, bkn: '', at: 0, uin: '' }
 
-async function qzoneAuth () {
+export async function qzoneAuth (u1Override) {
   const uin = await selfUin()
-  const usable = jarCache.jar && jarCache.uin === uin && jarCache.jar.p_skey &&
+  const usable = !u1Override && jarCache.jar && jarCache.uin === uin && jarCache.jar.p_skey &&
     (Date.now() - jarCache.at) < 10 * 60 * 1000
   if (usable) return { jar: jarCache.jar, bkn: jarCache.bkn, uin }
 
@@ -97,7 +97,7 @@ async function qzoneAuth () {
     ['ptlang', '1033'],
     ['clientuin', uin],
     ['clientkey', ck.clientKey],
-    ['u1', `https://qzone.qq.com/${uin}/infocenter`],
+    ['u1', u1Override || `https://qzone.qq.com/${uin}/infocenter`],
     ['keyindex', ck.keyIndex || '19']
   ])
   const jar = await jumpCookies('https://ssl.ptlogin2.qq.com/jump?' + jump)
@@ -110,7 +110,7 @@ async function qzoneAuth () {
   if (!jar.uin) jar.uin = uin
   if (!jar.p_skey && !jar.skey) throw new Error('Qzone cookie 采集失败：jump 与 pskey 兜底都没有拿到凭据')
   const bkn = bknOf(jar)
-  jarCache = { jar, bkn, at: Date.now(), uin }
+  if (!u1Override) jarCache = { jar, bkn, at: Date.now(), uin }
   return { jar, bkn, uin }
 }
 
