@@ -102,10 +102,10 @@
   }
 
   /* 元素类型号（NTQQ ElementType）：1 文本 2 图片 3 文件 4 语音 5 视频 6 表情 7 回复
-     8 群文件 9 红包 10 ark 卡片 11 合并转发 14 markdown */
+     8 群文件 10 ark 卡片 11 合并转发 14 markdown */
   var TYPE_NAME = {
     1: 'text', 2: 'image', 3: 'file', 4: 'record', 5: 'video', 6: 'face',
-    7: 'reply', 8: 'file', 9: 'redbag', 10: 'ark', 11: 'forward', 14: 'markdown'
+    7: 'reply', 8: 'file', 10: 'ark', 11: 'forward', 14: 'markdown'
   }
 
   /* 占位文本：一条消息就算全是媒体也要能上报，不许整条丢掉 */

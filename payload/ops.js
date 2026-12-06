@@ -820,13 +820,16 @@
     if (!id) throw new Error('缺少群号')
     var start = Number((a && a.start) || 0)
     var count = Number((a && a.count) || 20)
-    return new Promise(function (resolve, reject) {
-      var p = null
-      try { p = al.getQunNoticeList(id, start, count, function () { return true }) } catch (e) { return reject(new Error('getQunNoticeList：' + (e && e.message))) }
-      if (!p || typeof p.then !== 'function') return reject(new Error('获取群公告失败：QQ 暂无响应'))
-      p.then(function (r) { resolve(JSON.stringify(r).slice(0, 40000)) },
-        function (e) { reject(new Error('获取群公告被拒绝：' + ((e && e.message) || e))) })
-    })
+    var f = function () { return true }
+    /* 参数顺序不确定（返回里 seq 被回填成群号），多形态试：谁先回 result=0 就用谁 */
+    return callVariants('getQunNoticeList', [
+      function () { return al.getQunNoticeList(id, start, count, f) },
+      function () { return al.getQunNoticeList(id, id, count, f) },
+      function () { return al.getQunNoticeList('0', id, count, f) },
+      function () { return al.getQunNoticeList(id, '0', count, f) },
+      function () { return al.getQunNoticeList(id, start, count, null) },
+      function () { return al.getQunNoticeList({ groupCode: id, seq: start }, count, f) }
+    ])
   }
 
   OPS.emojiLike = function (a) {
