@@ -943,15 +943,55 @@
           return fBytes(1, cat(fBytes(1, cat(fUInt(1, 1), fStr(2, ipStr(x.ip)))), fUInt(2, x.port)))
         })))
       }
-      /* 11 = NTV2RichMediaHighwayExt 的 hash 段：repeated{1: 每块 sha1}。
-         传整体 sha1 只有单块文件（小视频）对得上；多块会被服务端判校验失败、
+      /* 11 = NTV2RichMediaHighwayExt 的 hash 段：repeated{1: sha1}。
+         语义不是「每块的标准 digest」，而是「每个 1MiB 边界的 SHA1 中间状态
+         （5 个 uint32，little-endian，共 20 字节）」，最后再追加一项整体 SHA1 digest。
+         传整体 sha1 或每块 digest 服务端都对不上，多块文件会被判校验失败、
          文件不登记，客户端就显示「视频已过期」。 */
-      function sha1BlocksOf (buf) {
-        var out = []
-        for (var off = 0; off < buf.length; off += BLOCK) {
-          out.push(crypto.createHash('sha1').update(buf.subarray(off, Math.min(off + BLOCK, buf.length))).digest())
+      function makeBlockSha1 () {
+        var h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+        var W = new Int32Array(80)
+        function compress (blk, off) {
+          for (var i = 0; i < 16; i++) W[i] = blk.readInt32BE(off + i * 4)
+          for (i = 16; i < 80; i++) { var n = W[i - 3] ^ W[i - 8] ^ W[i - 14] ^ W[i - 16]; W[i] = (n << 1) | (n >>> 31) }
+          var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4]
+          for (i = 0; i < 80; i++) {
+            var f, k
+            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999 }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1 }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6 }
+            var t = (((a << 5) | (a >>> 27)) + f + e + k + W[i]) | 0
+            e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t
+          }
+          h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0; h[4] = (h[4] + e) | 0
         }
-        return cat.apply(null, out.map(function (b) { return fBytes(1, Array.from(b)) }))
+        return {
+          feed: function (buf) { for (var p = 0; p + 64 <= buf.length; p += 64) compress(buf, p) },
+          stateLE: function () {
+            var out = Buffer.alloc(20)
+            for (var i = 0; i < 5; i++) out.writeUInt32LE(h[i] >>> 0, i * 4)
+            return out
+          },
+          stateBE: function () {
+            var out = Buffer.alloc(20)
+            for (var i = 0; i < 5; i++) out.writeUInt32BE(h[i] >>> 0, i * 4)
+            return out
+          },
+          raw: h
+        }
+      }
+      function sha1BlocksOf (buf) {
+        var st = makeBlockSha1()
+        var parts = []
+        var full = Math.floor(buf.length / BLOCK) * BLOCK
+        for (var off = 0; off < full; off += BLOCK) {
+          st.feed(buf.subarray(off, off + BLOCK))
+          parts.push(fBytes(1, Array.from(st.stateLE())))
+        }
+        /* 末项：整体文件的 SHA1 digest（标准 big-endian） */
+        parts.push(fBytes(1, Array.from(crypto.createHash('sha1').update(buf).digest())))
+        return cat.apply(null, parts)
       }
       function videoExtend (uKey2, uuid2, sha1BlocksCat) {
         var parts = [fStr(1, uuid2), fStr(2, uKey2)]
