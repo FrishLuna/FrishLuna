@@ -634,6 +634,8 @@ function translate (action, params) {
         account: m.account
       }
     }
+    case 'pttTrans':
+      return { name: 'pttTrans', args: { type: String(p.type || 'group'), id: String(p.id || ''), meta: p.meta || null } }
     case 'get_version_info':
       return null // 静态信息，不进内核
     default:

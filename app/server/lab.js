@@ -209,6 +209,15 @@ export async function profileSet ({ nick, sign }) {
   return ok('set_qq_profile', p)
 }
 
+export async function pttTrans ({ type = "group", id, meta } = {}) {
+  const t0 = Date.now()
+  try {
+    const r = await kernel.call('pttTrans', { type, id, meta }, 30000)
+    const d = typeof r.ret === 'string' ? JSON.parse(r.ret) : (r.ret || {})
+    return { ok: true, op: 'pttTrans', human: '语音转文字', data: d, ms: Date.now() - t0 }
+  } catch (e) { return { ok: false, op: 'pttTrans', human: '语音转文字', msg: String(e.message || e), ms: Date.now() - t0 } }
+}
+
 export async function selfInfo () {
   const r = await ok('get_login_info', {}, (d) => d)
   if (r.ok && r.data) {
@@ -1018,7 +1027,8 @@ const OPS = {
   flashCreate, flashSend, flashInfo, flashUrl, flashDelete, flashList,
   mediaRkey, mediaGet, groupFileListOp, groupFileUrlOp, credentialsOp,
   requestsList, requestGroupSet, requestFriendSet,
-  probe, devEval, probeCall, kernelListen, findUid, getMsgs, emojiLikesList
+  probe, devEval, probeCall, kernelListen, findUid, getMsgs, emojiLikesList,
+  pttTrans
 }
 
 /* 调试类 op：能在 QQ 进程内执行任意 JS / 调任意内核方法。只锁 op 名不够 ——

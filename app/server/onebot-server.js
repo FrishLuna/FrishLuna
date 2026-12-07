@@ -10,6 +10,7 @@ import * as qzone from './qzone.js'
 import * as media from './media-dl.js'
 import * as flash from './flash.js'
 import * as approval from './request-approval.js'
+import * as store from './store.js'
 import * as extended from './extended.js'
 import * as collection from './collection.js'
 import * as pushHook from './push-webhook.js'
@@ -1085,6 +1086,58 @@ async function handleActionInner (action, params, echo) {
       return base('ok', 0, r, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
+  /* 语音转文字：先按 msg_id 取整条消息（getMsg 不截断），从 pttElement 拼转写元信息 */
+  if (action === 'get_record_text') {
+    try {
+      const raw = String(params.message_id ?? params.msg_id ?? '')
+      if (!raw) return base('failed', 1400, null, '缺少 message_id')
+      let kid = raw
+      let chatType = params.group_id !== undefined ? 2 : 1
+      let peer = String(params.group_id ?? params.user_id ?? '')
+      if (!/^\d{15,}$/.test(raw)) {
+        const meta = store.findMsgIdMeta(raw)
+        if (meta && meta.peer) { kid = meta.kid || raw; chatType = meta.chatType; peer = meta.peer }
+      }
+      const r = await kernel.call('get_msg', { message_id: kid, group_id: chatType === 2 ? peer : undefined, user_id: chatType === 2 ? undefined : peer }, 20000)
+      if (!r.ok) return base('failed', 1500, null, r.err || '取消息失败')
+      let msg = null
+      try { msg = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { msg = null }
+      if (!msg) return base('failed', 1500, null, '消息内容解析失败')
+      const els = Array.isArray(msg.elements) ? msg.elements : (typeof msg.elements === 'string' ? JSON.parse(msg.elements) : [])
+      const ptt = (els.find((e) => e && e.pttElement) || {}).pttElement
+      if (!ptt) return base('failed', 1500, null, '这条消息不是语音')
+      const fileName = String(ptt.fileName || '')
+      const md5 = String(ptt.md5HexStr || ptt.fileHash || (fileName.match(/^([0-9a-f]{32})/i) || [])[1] || '').toLowerCase()
+      const vf = (ptt.type && Number(ptt.type.voiceFormat)) || Number(ptt.voiceFormat) || 0
+      const meta = {
+        msgId: String(msg.msgId || kid),
+        senderUin: String(msg.uin || msg.senderUin || ''),
+        peerUin: peer,
+        fileId: Number(ptt.fileId) || 0,
+        md5,
+        duration: Number(ptt.time) || Number(ptt.duration) || 0,
+        size: Number(ptt.fileSize) || 0,
+        format: vf,
+        uuid: String(ptt.fileUuid || ptt.fileId || '')
+      }
+      /* 服务端异步转写：text 空就带退避重发，最多 6 次（约 10s） */
+      let text = ''
+      let pending = false
+      let lastErr = ''
+      for (let i = 0; i < 6; i++) {
+        const tr = await kernel.call('pttTrans', { type: chatType === 2 ? 'group' : 'private', id: peer, meta }, 30000)
+        if (!tr.ok) { lastErr = tr.err || '转写失败'; break }
+        const d = typeof tr.ret === 'string' ? JSON.parse(tr.ret) : (tr.ret || {})
+        text = String(d.text || '')
+        pending = !!d.pending
+        if (text) break
+        await new Promise((res) => setTimeout(res, 2000))
+      }
+      if (!text && lastErr) return base('failed', 1500, { meta }, lastErr)
+      return base('ok', 0, { text, pending: !text && pending, meta }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
   if (action === 'download_file') {
     try { return base('ok', 0, await media.downloadFile({ url: params.url ?? params.file }), '') }
     catch (e) { return base('failed', 1500, null, String(e.message || e)) }
@@ -2084,6 +2137,21 @@ async function handleActionInner (action, params, echo) {
     const r = await kernel.call('mark_read_all', {}, 10000)
     if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
     return base('ok', 0, {}, '')
+  }
+
+  /* 临时：原始 elements dump（语音字段核对）—— 必须在 kernel.call 前拦，未知 action 会被内核拒 */
+  if (action === '_debug_raw_elements') {
+    const hr = await kernel.call('get_group_msg_history', { group_id: params.group_id, count: params.count || 50 }, 20000)
+    if (!hr.ok) return base('failed', 1500, null, hr.err || '取历史失败')
+    let arr = []
+    try { arr = typeof hr.ret === 'string' ? JSON.parse(hr.ret) : (hr.ret || []) } catch { arr = [] }
+    const list = Array.isArray(arr) ? arr : (arr && arr.messages) || []
+    const out = []
+    for (const m of list) {
+      if (/"pttElement":\s*\{/.test(JSON.stringify(m.elements || ''))) out.push({ msgId: m.msgId, elements: m.elements })
+      if (out.length >= 2) break
+    }
+    return base('ok', 0, { total: list.length, hits: out.length, sample: out }, '')
   }
 
   /* 多账号：客户端带 self_id 就路由到那个账号，不带就当前账号 */

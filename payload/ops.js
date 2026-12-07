@@ -12,6 +12,7 @@
     { group: 'msg', name: 'getMsgs', desc: '群最近消息' },
     { group: 'msg', name: 'getMsg', desc: '按消息 ID 获取一条' },
     { group: 'msg', name: 'msgHistory', desc: '历史消息' },
+    { group: 'msg', name: 'pttTrans', desc: '语音转文字' },
     { group: 'msg', name: 'recentList', desc: '最近会话' },
     { group: 'group', name: 'essenceList', desc: '精华列表' },
     { group: 'group', name: 'essenceAdd', desc: '设精华' },
@@ -644,6 +645,113 @@
   /* 按 msgId 精确取一条（OneBot get_msg 的后端）。
      getMsgsByMsgId 必须传数组形态：单字符串恒回空列表。
      回第一条原始消息 JSON（elements 全量），宿主侧转 OneBot 段。 */
+  /* ---------------- 语音转文字 ----------------
+   * pttTrans.Trans{C2C,Group}PttReq 是 SSO 命令（不是 OIDB），走 sendSsoCmdReqByContend 直发。
+   * md5 必须是 32 位小写 hex 字符串（传原始字节服务端回 -1079）。
+   * 群响应 f2.groupResult{2:errCode,9:text}，私聊 f3.c2cResult{2:errCode,8:text}；
+   * text 为空 = 服务端异步转写中，调用方按 pending 重试。 */
+  function pbVarint (v) {
+    var n = typeof v === 'bigint' ? v : BigInt(String(v == null ? 0 : v))
+    var out = []
+    while (n >= 0x80n) { out.push(Number(n & 0x7fn) | 0x80); n >>= 7n }
+    out.push(Number(n))
+    return out
+  }
+  function pbTag (f, w) { return pbVarint(f * 8 + w) }
+  function pbU64 (f, v) { return pbTag(f, 0).concat(pbVarint(v)) }
+  function pbU32 (f, v) { return pbTag(f, 0).concat(pbVarint(Math.max(0, Math.floor(Number(v) || 0)))) }
+  function pbStr (f, s) {
+    var str = String(s == null ? '' : s)
+    var b = []
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i)
+      if (c < 0x80) b.push(c)
+      else if (c < 0x800) b.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f))
+      else b.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f))
+    }
+    return pbTag(f, 2).concat(pbVarint(b.length), b)
+  }
+  function pbMsg (f, arr) { return pbTag(f, 2).concat(pbVarint(arr.length), arr) }
+  function pbCat () {
+    var out = []
+    for (var i = 0; i < arguments.length; i++) { if (arguments[i]) out = out.concat(arguments[i]) }
+    return out
+  }
+  function pbDecode (buf) {
+    var out = {}
+    var p = 0
+    function vint () {
+      var v = 0n
+      var sh = 0n
+      var b
+      do { b = buf[p++]; v |= BigInt(b & 0x7f) << sh; sh += 7n } while (b & 0x80)
+      return v
+    }
+    while (p < buf.length) {
+      var tag = Number(vint())
+      var f = Math.floor(tag / 8)
+      var w = tag & 7
+      if (w === 0) out[f] = vint()
+      else if (w === 2) { var len = Number(vint()); out[f] = buf.slice(p, p + len); p += len }
+      else if (w === 5) p += 4
+      else if (w === 1) p += 8
+      else break
+    }
+    return out
+  }
+
+  OPS.pttTrans = function (a) {
+    var ms = svc('getMsgService')
+    if (typeof ms.sendSsoCmdReqByContend !== 'function') throw new Error('当前 QQ 版本缺少底层发包接口')
+    var meta = a && a.meta
+    if (!meta) throw new Error('缺少语音元信息（msgId/md5/duration/format/uuid）')
+    var isGroup = String((a && a.type) || 'group') !== 'private'
+    var md5 = String(meta.md5 || '').toLowerCase()
+    if (!/^[0-9a-f]{32}$/.test(md5)) throw new Error('md5 必须是 32 位小写 hex，当前：' + (md5 || '(空)'))
+    var peerUin = meta.peerUin || (a && a.id)
+    var item = isGroup
+      ? pbCat(pbU64(1, meta.msgId), pbU64(2, meta.senderUin), pbU64(3, peerUin),
+        pbU32(4, meta.fileId), pbStr(5, md5), pbU32(6, meta.duration),
+        pbU32(7, meta.size), pbU32(8, meta.format), pbStr(9, meta.uuid))
+      : pbCat(pbU64(1, meta.msgId), pbU64(2, meta.senderUin), pbU64(3, peerUin),
+        pbStr(4, meta.uuid), pbU32(5, meta.duration), pbU32(6, meta.size),
+        pbU32(7, meta.format), pbStr(9, md5))
+    var body = pbCat(pbU32(1, isGroup ? 1 : 2), pbMsg(isGroup ? 2 : 3, item))
+    var cmd = isGroup ? 'pttTrans.TransGroupPttReq' : 'pttTrans.TransC2CPttReq'
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error('转写超时：服务端 15s 内没有回应')) }, 15000)
+      Promise.resolve(ms.sendSsoCmdReqByContend(cmd, Uint8Array.from(body)))
+        .then(function (r) {
+          clearTimeout(timer)
+          var raw = null
+          try {
+            var hm = nativeHookMod()
+            if (hm && typeof hm.takeRsp === 'function') {
+              var t = hm.takeRsp()
+              if (typeof t === 'string' && t.length) raw = Buffer.from(t, 'latin1')
+              else if (Buffer.isBuffer(t)) raw = t
+            }
+          } catch (e0) {}
+          if (!raw) {
+            var rs = (r && (r.rspbuffer || r.rsp)) || null
+            if (typeof rs === 'string') raw = Buffer.from(rs, 'latin1')
+            else if (Buffer.isBuffer(rs)) raw = rs
+          }
+          if (!raw) return reject(new Error('服务端没有回执'))
+          var top = pbDecode(raw)
+          var res = pbDecode(top[isGroup ? 2 : 3] || Buffer.alloc(0))
+          var code = Number(res[2] || 0)
+          if (code) return reject(new Error('转写失败，errCode=' + code))
+          var tb = res[isGroup ? 9 : 8]
+          var text = tb ? tb.toString('utf8') : ''
+          resolve(JSON.stringify({ text: text, pending: !text }))
+        }, function (e) {
+          clearTimeout(timer)
+          reject(new Error('底层请求发送失败：' + ((e && e.message) || e)))
+        })
+    })
+  }
+
   OPS.getMsg = function (a) {
     var ms = svc('getMsgService')
     var isGroup = String((a && a.type) || 'group') !== 'private'

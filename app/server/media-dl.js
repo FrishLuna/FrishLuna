@@ -370,7 +370,10 @@ export function extractMedia (elements, kind) {
     }
     if (kind === 'record' && e.pttElement) {
       const p = e.pttElement
-      return { url: p.url || '', fileUuid: p.fileUuid || '', sourcePath: p.sourcePath || p.filePath || '', md5: p.md5HexStr || p.fileMd5 || '', name: p.fileName || '', size: Number(p.fileSize) || 0, formatType: p.formatType, storeID: p.storeID }
+      /* duration 在 NT 的 FileInfo 里叫 time；语音编码在 type.voiceFormat 里；
+         uuid 可能挂在 index/fileUuid 两处（SnowLuma rich-body-decoder 的映射口径） */
+      const vf = (p.type && Number(p.type.voiceFormat)) || Number(p.voiceFormat) || Number(p.formatType) || 0
+      return { url: p.url || '', fileUuid: p.fileUuid || p.fileId || '', sourcePath: p.sourcePath || p.filePath || '', md5: p.md5HexStr || p.fileMd5 || p.fileHash || '', name: p.fileName || '', size: Number(p.fileSize) || 0, duration: Number(p.time) || Number(p.duration) || 0, voiceFormat: vf, formatType: vf, storeID: p.storeID }
     }
     if (kind === 'video' && e.videoElement) {
       const p = e.videoElement
