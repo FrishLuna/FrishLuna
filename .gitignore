@@ -36,3 +36,4 @@ __pycache__/
 # 容器构建的本地下载产物
 docker/artifacts/
 docker/frishluna-linux-x64.zip
+docs/reverse-engineering.md
