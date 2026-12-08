@@ -1020,6 +1020,25 @@ async function handleActionInner (action, params, echo) {
   /* 匿名禁言：OneBot 标准 action，上游未落实底层能力，纯协议兼容不依赖内核，
      任何状态都回 ok，避免标准客户端因「未实现」中断。 */
   if (action === 'set_group_anonymous_ban') return base('ok', 0, null, '')
+  /* 在线客户端：QQ 只在设备上下线时推送，主动查询只回受理回执，因此走推送缓存 */
+  if (action === 'get_online_clients') {
+    try {
+      const r = await kernel.call('onlineDevices', {}, 15000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      let d = null
+      try { d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { d = null }
+      const raw = (d && d.raw) || null
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.devices) ? raw.devices : [])
+      return base('ok', 0, {
+        clients: list.map((x) => ({
+          app_id: x.appId ?? x.app_id ?? 0,
+          device_name: String(x.deviceName ?? x.device_name ?? ''),
+          device_kind: String(x.deviceKind ?? x.device_kind ?? ''),
+          client_type: x.clientType ?? x.client_type ?? 0
+        }))
+      }, d && d.empty ? String(d.hint || '') : '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
   if (action === 'set_group_anonymous') {
     if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
     try {

@@ -379,6 +379,8 @@ function translate (action, params) {
         msgId: String(p.msg_id ?? '')
       } }
     /* 开发期只读探测：枚举服务方法名。没有面板入口，只有 /api/lab/invoke 能调 */
+    case 'get_online_clients':
+      return { name: 'onlineDevices', args: {} }
     case 'probe':
       return { name: 'probe', args: { g: p.g, re: p.re } }
     /* 开发期：在 QQ 进程内跑 JS（挖方法签名/源码），面板无入口 */

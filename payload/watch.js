@@ -370,6 +370,19 @@
 
     if (QUIET.test(name)) return
 
+    /* 在线设备列表推送：ms.getOnLineDev() 触发后走这里 */
+    if (/^onOnlineDev(L|ist)Updated$/i.test(name)) {
+      try {
+        var dv = args[0]
+        globalThis.__fl_online_dev = {
+          at: t,
+          n: Array.isArray(dv) ? dv.length : -1,
+          raw: (function () { try { return JSON.parse(JSON.stringify(dv)) } catch (e) { return String(dv) } })()
+        }
+        emit({ evt: "online-dev", n: globalThis.__fl_online_dev.n })
+      } catch (e2) {}
+    }
+
     /* 系统消息（申请/通知）：裸 protobuf，解成树再送出 */
     if (name === 'onRecvSysMsg') {
       var d = decodeSysMsg(args)

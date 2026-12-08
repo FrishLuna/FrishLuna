@@ -12,6 +12,7 @@
     { group: 'msg', name: 'getMsgs', desc: '群最近消息' },
     { group: 'msg', name: 'getMsg', desc: '按消息 ID 获取一条' },
     { group: 'msg', name: 'msgHistory', desc: '历史消息' },
+    { group: 'account', name: 'onlineDevices', desc: '在线设备' },
     { group: 'group', name: 'switchAnonymousChat', desc: '匿名聊天开关' },
     { group: 'msg', name: 'pttTrans', desc: '语音转文字' },
     { group: 'msg', name: 'recentList', desc: '最近会话' },
@@ -2214,6 +2215,25 @@
       var code2 = r && typeof r === 'object' ? Number(r.result ?? r.retCode ?? 0) : 0
       if (code2) throw new Error('设置失败（' + code2 + '）' + (r.errMsg || r.errmsg || ''))
       return '已' + (on ? '开启' : '关闭') + '群 ' + code + ' 的匿名聊天'
+    })
+  }
+
+  /* 在线设备列表：ms.getOnLineDev() 0 参触发，数据只在设备上下线时经 onOnlineDevListUpdated 推送 */
+  OPS.onlineDevices = function (a) {
+    var ms = svc('getMsgService')
+    if (typeof ms.getOnLineDev !== 'function') throw new Error('当前 QQ 版本不支持查询在线设备')
+    var cached = globalThis.__fl_online_dev
+    if (cached && cached.raw && (Date.now() - (cached.at || 0)) < 300000) {
+      return Promise.resolve(JSON.stringify(cached))
+    }
+    var t0 = Date.now()
+    try { ms.getOnLineDev() } catch (e) {}
+    return new Promise(function (resolve) {
+      var iv = setInterval(function () {
+        var d = globalThis.__fl_online_dev
+        if (d && d.at >= t0 - 1500) { clearInterval(iv); resolve(JSON.stringify(d)) }
+        else if (Date.now() - t0 > 3000) { clearInterval(iv); resolve(JSON.stringify({ empty: true, hint: 'QQ 只在设备上下线时推送列表，当前没有缓存' })) }
+      }, 200)
     })
   }
 
