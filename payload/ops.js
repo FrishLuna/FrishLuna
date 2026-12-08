@@ -1461,7 +1461,171 @@
     })
   }
 
+  /* ---------------- 0xFE7_3 群成员列表（带名片/角色/头衔） ----------------
+   * 和 SnowLuma 同一条路：OIDB 0xFE7_3 分页拉全量成员，请求体显式声明要 memberCard。
+   * 请求 body: {1:群号, 2:5, 3:2, 4:{f10..f201 全 true}, 15:token}
+   * 响应 body: {1:群号, 2:repeated member, 15:下一页 token}
+   *   member: {1:{2:uid,4:uin}, 10:nick, 11:{2:card}, 12:{2:level}, 17:title,
+   *            100:joinTime, 101:lastSentTime, 102:shutUpTime, 107:permission(1主2管)}
+   */
+  function pbDec (bytes) {
+    var out = {}
+    var p = 0
+    var n = bytes.length
+    function vi () { var v = 0, sh = 0, b; do { b = bytes[p++]; v += (b & 0x7f) * Math.pow(2, sh); sh += 7 } while (b & 0x80); return v }
+    while (p < n) {
+      var tag = vi()
+      var fd = Math.floor(tag / 8)
+      var w = tag & 7
+      var val
+      if (w === 0) val = vi()
+      else if (w === 2) { var len = vi(); val = bytes.subarray ? bytes.subarray(p, p + len) : bytes.slice(p, p + len); p += len }
+      else if (w === 5) { p += 4; val = null }
+      else if (w === 1) { p += 8; val = null }
+      else break
+      if (val !== null) { if (!out[fd]) out[fd] = []; out[fd].push(val) }
+    }
+    return out
+  }
+  function pbF (o, k) { return o && o[k] && o[k].length ? o[k][0] : null }
+  function pbTxt (b) {
+    if (!b) return ''
+    try { return Buffer.from(b).toString('utf8') } catch (e) { return '' }
+  }
+
+  /* 发 OIDB 拿 body 字节（信封 code!=0 直接抛） */
+  function oidbBodyBytes (cmdName, cmd, sub, body) {
+    var ms = svc('getMsgService')
+    if (typeof ms.sendSsoCmdReqByContend !== 'function') throw new Error('当前 QQ 版本暂不支持此操作')
+    ensureNativeHook()
+    var env = oidbEnvelope(cmd, sub, body, 1)
+    return new Promise(function (resolve, reject) {
+      var settled = false
+      var timer = setTimeout(function () { if (!settled) { settled = true; reject(new Error('服务器没有回应（12 秒）')) } }, 12000)
+      function done (fn) { return function (v) { if (settled) return; settled = true; clearTimeout(timer); fn(v) } }
+      try {
+        Promise.resolve(ms.sendSsoCmdReqByContend(cmdName, Uint8Array.from(env))).then(done(function (r) {
+          var raw = null
+          try {
+            var hm = nativeHookMod()
+            if (hm && typeof hm.takeRsp === 'function') {
+              var t = hm.takeRsp()
+              if (typeof t === 'string' && t.length) raw = Buffer.from(t, 'latin1')
+              else if (Buffer.isBuffer(t)) raw = t
+            }
+          } catch (e0) {}
+          if (!raw) { var sb = r && (r.rspbuffer || r.rsp); if (typeof sb === 'string' && sb.length) raw = Buffer.from(sb, 'latin1'); else if (Buffer.isBuffer(sb)) raw = sb }
+          if (!raw) return reject(new Error('没有收到服务器回执'))
+          var envd = pbDec(raw)
+          var code = pbF(envd, 3)
+          if (typeof code === 'number' && code !== 0) return reject(new Error('服务器拒绝请求（' + code + '）' + pbTxt(pbF(envd, 5))))
+          var bb = pbF(envd, 4)
+          if (!bb) return reject(new Error('回执没有数据体'))
+          resolve(bb)
+        }), done(function (e) { reject(new Error('请求发送失败：' + ((e && e.message) || e))) }))
+      } catch (e) { if (!settled) { settled = true; clearTimeout(timer); reject(e) } }
+    })
+  }
+
+  function memberWantBody () {
+    var b = []
+    ;[10, 11, 12, 13, 16, 17, 18, 20, 21, 100, 101, 102, 103, 104, 105, 106, 107, 200, 201].forEach(function (fd) {
+      b = b.concat(pbUInt(fd, 1))
+    })
+    return b
+  }
+
+  OPS.groupMembersOidb = function (a) {
+    var code = String((a && a.id) || '')
+    if (!/^\d{5,12}$/.test(code)) throw new Error('需要群号')
+    var all = []
+    var pages = 0
+    function roleOf (perm) { return perm === 1 ? 'owner' : (perm === 2 ? 'admin' : 'member') }
+    function onePage (token) {
+      var body = pbUInt(1, Number(code)).concat(pbUInt(2, 5)).concat(pbUInt(3, 2))
+      body = body.concat(pbBytes(4, memberWantBody()))
+      if (token) body = body.concat(pbString(15, token))
+      return oidbBodyBytes('OidbSvcTrpcTcp.0xFE7_3', 0xFE7, 3, body).then(function (bb) {
+        var d = pbDec(bb)
+        var ms = d[2] || []
+        for (var i = 0; i < ms.length; i++) {
+          var m = pbDec(ms[i])
+          var u = pbDec(pbF(m, 1) || [])
+          var cd = pbF(m, 11) ? pbDec(pbF(m, 11)) : {}
+          var lv = pbF(m, 12) ? pbDec(pbF(m, 12)) : {}
+          all.push({
+            uid: String(pbTxt(pbF(u, 2)) || ''),
+            uin: Number(pbF(u, 4) || 0),
+            nick: String(pbTxt(pbF(m, 10)) || ''),
+            card: String(pbTxt(pbF(cd, 2)) || ''),
+            title: String(pbTxt(pbF(m, 17)) || ''),
+            level: Number(pbF(lv, 2) || 0),
+            role: roleOf(Number(pbF(m, 107) || 0)),
+            joinTime: Number(pbF(m, 100) || 0),
+            lastSentTime: Number(pbF(m, 101) || 0),
+            shutUpTime: Number(pbF(m, 102) || 0)
+          })
+        }
+        var next = pbTxt(pbF(d, 15))
+        pages++
+        if (next && pages < 30) return onePage(next)
+      })
+    }
+    return onePage('').then(function () { return JSON.stringify(all) })
+  }
+
   OPS.groupMembers = function (a) {
+    var gs = svc('getGroupService')
+    var code = String((a && a.id) || '')
+    if (!code) throw new Error('缺少群号')
+    /* 主路径：OIDB 0xFE7_3 一次拉全量成员（带名片/角色/头衔），失败再走内核 getAllMemberList */
+    var oidbTry = null
+    try { oidbTry = OPS.groupMembersOidb({ id: code }) } catch (e) { oidbTry = null }
+    if (oidbTry && typeof oidbTry.then === 'function') {
+      return oidbTry.then(function (js) {
+        var arr = typeof js === 'string' ? JSON.parse(js) : (js || [])
+        if (!arr.length) return legacyGroupMembers(a)
+        var rows = arr.map(function (m) {
+          return {
+            uid: String(m.uid || ''),
+            qq: String(m.uin || ''),
+            nick: String(m.nick || ''),
+            card: String(m.card || ''),
+            remark: '',
+            title: String(m.title || ''),
+            level: String(m.level || ''),
+            role: String(m.role || 'member'),
+            joinTime: Number(m.joinTime || 0) || 0,
+            lastSentTime: Number(m.lastSentTime || 0) || 0,
+            shutUpTime: Number(m.shutUpTime || 0) || 0
+          }
+        })
+        try {
+          var store = globalThis.__fl_uidmap = (globalThis.__fl_uidmap || {})
+          rows.forEach(function (x) { if (/^\d{5,12}$/.test(x.qq)) store[x.qq] = x.uid })
+        } catch (e) {}
+        try {
+          var pb = globalThis.__fl_profile = globalThis.__fl_profile || {}
+          rows.forEach(function (x) {
+            if (!x.uid) return
+            var o = pb[x.uid] || {}
+            if (x.qq) o.uin = x.qq
+            if (x.nick) o.nick = x.nick
+            if (x.card) o.card = x.card
+            o.at = Date.now()
+            pb[x.uid] = o
+          })
+        } catch (e) {}
+        return asText(rows.map(function (x) { return pick(x, ['qq', 'uid', 'nick', 'card', 'role', 'title', 'level', 'joinTime', 'lastSentTime', 'shutUpTime']) }))
+      }, function () { return legacyGroupMembers(a) })
+    }
+    return legacyGroupMembers(a)
+  }
+
+  function legacyGroupMembers (a) {
+    var gs = svc('getGroupService')
+    var code = String((a && a.id) || '')
+    if (!code) throw new Error('缺少群号')
     var gs = svc('getGroupService')
     var code = String((a && a.id) || '')
     if (!code) throw new Error('缺少群号')

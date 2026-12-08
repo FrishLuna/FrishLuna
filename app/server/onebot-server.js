@@ -789,12 +789,24 @@ function shapeRead (action, d, params) {
       const gid = num(params && params.group_id)
       /* 成员列表带 uin 时顺手回填 uid↔QQ 映射 */
       try { uidmap.backfill(arrOf(d)) } catch { /* 映射失败不影响列表返回 */ }
+      /* 字段按 OneBot v11 标准铺满：user_id 是唯一标识（QQ 号），nickname/card 只是展示 */
       return arrOf(d).map((m) => ({
         group_id: gid,
         user_id: qqOf(m.uid, m.qq ?? m.uin),
-        nickname: String(m.nick ?? m.nickname ?? m.card ?? ''),
+        nickname: String(m.nick ?? m.nickname ?? ''),
         card: String(m.card ?? ''),
         uid: String(m.uid ?? ''),
+        sex: 'unknown',
+        age: 0,
+        area: '',
+        join_time: Number(m.joinTime ?? m.join_time ?? 0) || 0,
+        last_sent_time: Number(m.lastSentTime ?? m.last_sent_time ?? 0) || 0,
+        level: String(m.level ?? ''),
+        role: String(m.role ?? 'member'),
+        unfriendly: false,
+        title: String(m.title ?? ''),
+        title_expire_time: 0,
+        card_changeable: true,
         /* 禁言到期时间必须保留：丢掉它，下游筛禁言名单永远是空 */
         shut_up_timestamp: Number(m.shutUpTime ?? m.shut_up_timestamp ?? 0) || 0
       }))
