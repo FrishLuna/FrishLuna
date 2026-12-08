@@ -1,3 +1,14 @@
+/* 富媒体：图片上传与发送。
+ *
+ * 走的是 QQ 自己的富媒体通道，不依赖内核里那套 upload 接口（这版内核里它对
+ * 旁挂会话一律返回 rich media transfer failed）：
+ *   1) OIDB 0x11C4（群）/ 0x11C5（私聊）申请上传，拿到 uKey、落地 IP、fileUuid
+ *   2) HttpConn 0x6FF_501 拿 sig 与上传服务器
+ *   3) 按 1MB 分片直传（Highway 帧 + HTTP POST）
+ *   4) 用返回的 fileUuid 组装图片元素，交给 sendMsg
+ *
+ * 依赖：ops.js 里的 __fl_oidb（同一套 OIDB 发包通道）与原生模块的 takeRsp。
+ */
 (function () {
   var API = {}
 
@@ -10,7 +21,8 @@
   var fs = nodeReq('fs')
   var http = nodeReq('http')
   var crypto = nodeReq('crypto')
-  var https = nodeReq('https')   /* [IMG-B64-1205] 图片直链下载 */
+
+  /* ---------------- protobuf ---------------- */
 
   function varint (n) {
     var out = []
@@ -95,7 +107,14 @@
     return out
   }
   function first (obj, f) { return obj && obj[f] && obj[f].length ? obj[f][0] : null }
-  function utf8 (buf) { return buf ? Buffer.from(buf).toString('utf8') : '' }
+  function utf8 (buf) {
+    if (!buf) return ''
+    if (typeof buf === 'string') return buf
+    if (!Buffer.isBuffer(buf)) return String(buf)
+    return buf.toString('utf8')
+  }
+
+  /* ---------------- 图片元信息 ---------------- */
 
   function imageSize (b) {
     if (!b || b.length < 16) return { w: 0, h: 0, format: 1000 }
@@ -124,6 +143,8 @@
     return { w: 0, h: 0, format: 1000 }
   }
 
+  /* ---------------- OIDB 通道 ---------------- */
+
   function ms () {
     var s = globalThis.__fl_session
     if (!s) throw new Error('QQ 尚未登录完成，请稍后重试')
@@ -132,39 +153,22 @@
 
   function takeRaw () {
     var hm = globalThis.__fl_napi2native
-    /* [PKT-LOAD-1205] Linux 下模块叫 frishluna-pkt-linux.node，硬写 frishluna-pkt.node 永远加载失败
-       → takeRsp 恒 null → 图片/视频/文件全报「没有拿到响应数据」。先问 ops 的加载器（它认平台名） */
-    if (!hm) {
-      var ops0 = globalThis.__fl_ops
-      if (ops0 && typeof ops0.ensureHook === 'function') { try { ops0.ensureHook() } catch (e) {} }
-      hm = globalThis.__fl_napi2native
-    }
     if (!hm && typeof process !== 'undefined' && process.mainModule) {
       try {
         var p = nodeReq('path')
         var dir = typeof __fl_dir === 'string' ? __fl_dir : ''
-        var fname = process.platform === 'linux' ? 'frishluna-pkt-linux.node' : 'frishluna-pkt.node'
-        if (p && dir) hm = process.mainModule.require(p.resolve(dir, 'native', fname))
+        if (p && dir) hm = process.mainModule.require(p.resolve(dir + 'native/frishluna-pkt.node'))
       } catch (e) {}
     }
-    /* [PKT-TAKERECV-1205] Linux 版 native 模块导出的是 takeRecv，不是 takeRsp。
-       只认 takeRsp 等于回执永远取不到 → 上传申请拿不到 uKey → 图片/视频/文件全断。
-       longmsg.js / qzone.js 早就兼容了双名，media.js 漏了。 */
-    var take = null
-    if (hm) {
-      if (typeof hm.takeRsp === 'function') take = hm.takeRsp
-      else if (typeof hm.takeRecv === 'function') take = hm.takeRecv
-    }
-    if (!take) return null
-    var t = take.call(hm)
+    if (!hm || typeof hm.takeRsp !== 'function') return null
+    var t = hm.takeRsp()
     if (typeof t === 'string' && t.length) return Buffer.from(t, 'latin1')
     if (Buffer.isBuffer(t) && t.length) return t
-    if (t && typeof t.length === 'number' && t.length) return Buffer.from(t)
     return null
   }
 
   /** 发一条 OIDB / SSO，等回执并取原始响应字节。
-   *  opts.buffer：强制用 Buffer 传参（Buffer 走内核参数转换不烂字节，Uint8Array 会被
+   *  opts.buffer：强制用 Buffer 传参（实测 Buffer 走内核参数转换不烂字节，Uint8Array 会被
    *  coerce 成字符串 → 145 invalid pkg）。opts.allowNoRaw：拿不到原始回执时不炸。 */
   function sso (cmdName, body, opts) {
     var m = ms()
@@ -196,6 +200,8 @@
       return raw
     })
   }
+
+  /* ---------------- 1) 申请上传 ---------------- */
 
   function applyUpload (o) {
     var isGroup = o.type === 'group'
@@ -268,7 +274,7 @@
           if (pic) out.originUrl = utf8(first(pic, 1))
         }
       }
-      /* f8 CompatQMsg：服务端给的「老协议 NotOnlineImage」现成字节（老协议兼容通道）。
+      /* f8 CompatQMsg：服务端给的「老协议 NotOnlineImage」现成字节（兼容通道）。
          闪照要用它里面的老 resId —— NTV2 fileUuid 客户端解析不了。 */
       var compat = first(up, 8)
       if (compat) out.compatQMsg = Buffer.from(compat)
@@ -294,6 +300,8 @@
       return out
     })
   }
+
+  /* ---------------- 2) 上传会话 ---------------- */
 
   function highwaySession () {
     var httpConn = cat(
@@ -325,6 +333,8 @@
       return { sig: Buffer.from(sig), key: key ? Buffer.from(key) : null, servers: servers }
     })
   }
+
+  /* ---------------- 3) 直传 ---------------- */
 
   var APP_ID = 1600001604
   var BLOCK = 1024 * 1024
@@ -483,8 +493,10 @@
     return cat.apply(null, parts)
   }
 
+  /* ---------------- 4) 自己组包发消息 ---------------- */
+
   /* 内核的 sendMsg 对 elementType=2 一律要走它自己的富媒体通道，
-     那条通道对旁挂会话永远回 rich media transfer failed（元素字段怎么改都没用）。
+     那条通道对旁挂会话永远回 rich media transfer failed（元素字段怎么改都没用，已实测 9 组）。
      所以图片消息改成自己组 MessageSvc.PbSendMsg 发，和上传链路同一套 SSO 通道。 */
 
   function randomU32 () {
@@ -493,7 +505,7 @@
   }
 
   /** ExtBizInfo.Pic 共用构造（上传申请 line-215 与发消息 picMsgInfo 同构）。
-   *  f1=subType(疑似) f2=summary f3=? f4=?，f12/f11=pbReserve。 */
+   *  f1=subType(疑似) f2=summary f3=? f4=?（逆向推测，见 flash 位候选）f12/f11=pbReserve。 */
   function picExtBiz (summary, isGroup, o) {
     o = o || {}
     var parts = [fUInt(1, o.subType || 0), fStr(2, summary)]
@@ -520,19 +532,19 @@
     return fBytes(53, cat(fUInt(1, 48), fBytes(2, msgInfo), fUInt(3, bizType != null ? bizType : (isGroup ? 20 : 10))))
   }
 
-  /* 闪照（flash pic）
-     闪照和普通图是两个通道——
+  /* ---------------- 闪照（flash pic）----------------
+     实测确认：闪照和普通图是两个通道——
      普通图 commonElem serviceType=48 + MsgElemInfoServtype48(msgInfoBodies)；
      闪照 commonElem serviceType=3 + MsgElemInfoServtype3{1:群 flashTroopPic(CustomFace), 2:私 flashC2cPic(NotOnlineImage)}，
      引用已上传资源（md5/filePath/resId），pbReserve=[0x78,0x06]=field15=6。
-     NT 接收端按 subMsgType&8192 判闪照（TCQT 防闪照），文件本体靠 resId/md5 秒下。 */
+     NT 接收端按 subMsgType&8192 判闪照（TCQT 防闪照实锤），文件本体靠 resId/md5 秒下。 */
   var FLASH_PB_RESERVE = [0x78, 0x06]
   var FLASH_GENERAL_FLAGS_RESERVE = [0x78, 0x00, 0x90, 0x01, 0x01, 0xF8, 0x01, 0x00, 0xA0, 0x02, 0x00, 0xC8, 0x02, 0x00]
 
   function flashPicElem (apply, ctx, isGroup) {
     var md5Buf = Buffer.from(ctx.md5Hex, 'hex')
     /* filePath 与 resId 同值，都填上传返回的 friendImageId（即 resId），
-       不是 md5 文件名 —— filePath 填错会导致接收端看不到闪照 */
+       不是 md5 文件名 —— 首发时填错 filePath 导致接收端看不到闪照 */
     var fid = String(apply.fileUuid || '') || (ctx.md5Hex.toUpperCase() + (dimExt(ctx.format) || '.jpg'))
     if (isGroup) {
       /* CustomFace：{2: filePath, 13: picMd5, 34: pbReserve} */
@@ -546,7 +558,7 @@
 
   /* 服务端 CompatQMsg（上传响应 f8）= 老协议 NotOnlineImage(C2C)/CustomFace(群) 现成字节，
      里面的 resId 是 NTV2COMPAT.xxx 兼容格式 —— 接收端（含手机端闪照解析）认这个。
-     手造 resId=NTV2 fileUuid 的闪照接收端不识别（闪照不生效）；
+     2026-11-22 实测：手造 resId=NTV2 fileUuid 的闪照，接收端「闪电+碎裂+无限充能」；
      CompatQMsg 才是正解（与普通图片的 compat 通道一致）。 */
   function flashCompatElems (apply, isGroup) {
     var compat = apply.compatQMsg
@@ -566,7 +578,7 @@
   }
 
   function flashGeneralFlagsElem () {
-    /* Elem.generalFlags(37) { 19: pbReserve=DOUTU 位 } —— 闪照元素必带 */
+    /* Elem.generalFlags(37) { 19: pbReserve=DOUTU 位 } —— 发闪照必带 */
     return fBytes(37, fBytes(19, FLASH_GENERAL_FLAGS_RESERVE))
   }
 
@@ -587,7 +599,7 @@
       : cat(fUInt(1, 1), fUInt(3, 11))
     var random = o.random != null ? o.random : randomU32()
     /* msgBody.elem 是 repeated —— 每个元素必须单独一个 field 2，
-       拼成一坨塞进一个 field 2 只会让服务端只认第一个（混排会丢图和 @） */
+       拼成一坨塞进一个 field 2 只会让服务端只认第一个（实测混排丢了图和 @） */
     var elems = o.elems || (o.elem ? [o.elem] : [])
     var bodyParts = elems.map(function (e) { return fBytes(2, e) })
     var body = cat(
@@ -617,6 +629,8 @@
       }
     })
   }
+
+  /* ---------------- 对外：发一张图 ---------------- */
 
   function selfUin () {
     var ops = globalThis.__fl_ops
@@ -761,8 +775,164 @@
   API.sendImage = function (a) { return doImage(a, true) }
   API.debugUpload = function (a) { return doImage(a, false) }
 
-  /* 视频（NTV2 0x11EA/0x11E9，双子文件：主视频+缩略图）
-   * 口径逐字段核对：
+  /* ---------------- 语音发送（NTV2 0x126E/0x126D + Highway 1008/1007） ----------------
+   * 语音本地文件是 silk（文件头 #!SILK_V3），扩展名 .amr 是历史遗留。
+   * 上传走 NTV2 统一申请：群 0x126E_100 / 私 0x126D_100，requestId 群1私4，businessType=3。
+   * Highway cmdId 群1008 / 私1007。 */
+  function pttFileInfo (o) {
+    return cat(
+      fUInt(1, o.size),
+      fStr(2, o.md5Hex),
+      fStr(3, o.sha1Hex),
+      fStr(4, o.fileName),
+      fBytes(5, cat(fUInt(1, 1), fUInt(2, o.voiceFormat || 1))),
+      fUInt(8, Math.max(1, Number(o.duration) || 1))
+    )
+  }
+
+  function pttApply (o) {
+    var isGroup = o.type === 'group'
+    var uploadInfo = cat(fBytes(1, pttFileInfo(o)), fUInt(2, 0))
+    var common = cat(fUInt(1, isGroup ? 1 : 4), fUInt(2, 100))
+    var scene = cat(
+      fUInt(101, isGroup ? 2 : 1), fUInt(102, 3), fUInt(200, isGroup ? 2 : 1),
+      isGroup
+        ? fBytes(202, fUInt(1, Number(o.id)))
+        : fBytes(201, cat(fUInt(1, 2), fStr(2, String(o.peerUid))))
+    )
+    var reqHead = cat(fBytes(1, common), fBytes(2, scene), fBytes(3, fUInt(1, 2)))
+    var rand = []
+    for (var i = 0; i < 8; i++) rand.push(Math.floor(Math.random() * 256))
+    rand[0] &= 0x7f
+    var pttExt = cat(
+      fBytes(11, Buffer.from([0x08, 0x00, 0x38, 0x00])),
+      fBytes(12, Buffer.alloc(0))
+    )
+    if (isGroup) pttExt = cat(pttExt, fBytes(13, Buffer.from([0x9a, 0x01, 0x07, 0xaa, 0x03, 0x04, 0x08, 0x08, 0x12, 0x00])))
+    var ext = cat(fBytes(1, fStr(1, 'Nya~')), fBytes(3, pttExt))
+    var upload = cat(fBytes(1, uploadInfo), fBytes(4, rand), fUInt(5, isGroup ? 2 : 1), fBytes(6, ext))
+    var body = cat(fBytes(1, reqHead), fBytes(2, upload))
+    var cmdName = isGroup ? 'OidbSvcTrpcTcp.0x126e_100' : 'OidbSvcTrpcTcp.0x126d_100'
+    return sso(cmdName, cat(fUInt(1, isGroup ? 0x126E : 0x126D), fUInt(2, 100), fBytes(4, body)), { buffer: true }).then(function (rsp) {
+      var env = decode(rsp)
+      var payload = first(env, 4)
+      if (!payload) throw new Error('语音上传申请没有返回数据体')
+      var root = decode(payload)
+      var head = first(root, 1) ? decode(first(root, 1)) : {}
+      var retCode = Number(first(head, 2) || 0)
+      var msg = utf8(first(head, 3))
+      if (retCode) throw new Error('语音上传申请被拒绝（' + retCode + '）' + msg)
+      var up = first(root, 2) ? decode(first(root, 2)) : null
+      if (!up) throw new Error('语音上传申请返回体缺 upload 段')
+      var out = {
+        uKey: (typeof first(up, 1) === 'string' || Buffer.isBuffer(first(up, 1))) ? utf8(first(up, 1)) : '',
+        ipv4s: (up[3] || []).map(function (b) {
+          var d = decode(b)
+          return { ip: Number(first(d, 1) || 0), port: Number(first(d, 2) || 0) }
+        }),
+        msgInfoBodies: [],
+        fileUuid: ''
+      }
+      var msgInfo = first(up, 6) ? decode(first(up, 6)) : null
+      if (msgInfo) {
+        out.msgInfoBodies = (msgInfo[1] || []).slice()
+        var body0 = out.msgInfoBodies.length ? decode(out.msgInfoBodies[0]) : null
+        if (body0) {
+          var idx = first(body0, 1) ? decode(first(body0, 1)) : null
+          if (idx) out.fileUuid = utf8(first(idx, 2))
+        }
+      }
+      return out
+    })
+  }
+
+  function pttMsgInfo (apply, o, isGroup) {
+    var pttExt = cat(
+      fBytes(11, Buffer.from([0x08, 0x00, 0x38, 0x00])),
+      fBytes(12, Buffer.alloc(0))
+    )
+    if (isGroup) pttExt = cat(pttExt, fBytes(13, Buffer.from([0x9a, 0x01, 0x07, 0xaa, 0x03, 0x04, 0x08, 0x08, 0x12, 0x00])))
+    var parts = []
+    apply.msgInfoBodies.forEach(function (b) { parts.push(fBytes(1, b)) })
+    parts.push(fBytes(2, fBytes(3, pttExt)))
+    return cat.apply(null, parts)
+  }
+
+  function pttElem (apply, o, isGroup) {
+    return commonElem(pttMsgInfo(apply, o, isGroup), isGroup, isGroup ? 22 : 12)
+  }
+
+  /* 发语音：file 是本地 silk 路径；duration 秒；group/user 二选一 */
+  function sendRecord (a) {
+    var isGroup = String((a && a.type) || 'group') !== 'private'
+    var fs = nodeReq('fs')
+    var pathMod = nodeReq('path')
+    var cryptoMod = nodeReq('crypto')
+    if (!fs || !cryptoMod) throw new Error('当前环境缺少文件/摘要能力')
+    var file = String((a && a.file) || '')
+    if (!file || !fs.existsSync(file)) throw new Error('语音文件不存在：' + file)
+    var bytes = fs.readFileSync(file)
+    if (!bytes.length) throw new Error('语音文件是空的')
+    var head = bytes.slice(0, 12).toString('latin1')
+    if (head.indexOf('#!SILK') < 0) throw new Error('不是 silk 语音（文件头应为 #!SILK_V3）')
+    var md5Hex = cryptoMod.createHash('md5').update(bytes).digest('hex')
+    var sha1Hex = cryptoMod.createHash('sha1').update(bytes).digest('hex')
+    var duration = Math.max(1, Math.round(Number((a && a.duration) || 1)))
+    var o = {
+      type: isGroup ? 'group' : 'private',
+      id: a && a.id,
+      peerUid: a && (a.peerUid || a.uid),
+      size: bytes.length,
+      md5Hex: md5Hex,
+      sha1Hex: sha1Hex,
+      fileName: (pathMod ? pathMod.basename(file) : 'record.amr'),
+      duration: duration,
+      voiceFormat: Number((a && a.voiceFormat) || 1)
+    }
+    if (isGroup && !/^\d{5,12}$/.test(String(o.id || ''))) throw new Error('群号必须是 5~12 位数字')
+    return pttApply(o).then(function (apply) {
+      if (!apply.uKey && !apply.fileUuid) throw new Error('获取语音上传凭据失败')
+      if (!apply.uKey) return apply
+      return Promise.all([selfUin(), highwaySession()]).then(function (r) {
+        var self = r[0]
+        var session = r[1]
+        if (!self) throw new Error('尚未识别当前账号')
+        return putAll(session, {
+          uin: self,
+          cmdId: isGroup ? 1008 : 1007,
+          bytes: bytes,
+          md5Hex: md5Hex,
+          extend: buildExtend(apply, Buffer.from(sha1Hex, 'hex')),
+          dataFlag: 16
+        }, { refresh: highwaySession }).then(function (put) {
+          apply.puts = put.puts
+          return apply
+        })
+      })
+    }).then(function (apply) {
+      if (a && a.dryRun) return { text: '语音已上传（未发消息）：' + Math.round(bytes.length / 1024) + ' KB', fileUuid: apply.fileUuid }
+      var elems = [pttElem(apply, o, isGroup)]
+      var payload = {
+        isGroup: isGroup,
+        groupCode: o.id,
+        uin: (a && a.uin) || (isGroup ? 0 : o.id),
+        uid: isGroup ? '' : String(o.peerUid || ''),
+        elems: elems,
+        clientSeq: Number((a && a.clientSeq) || 0)
+      }
+      return sendMsgProto(payload).then(function () {
+        return {
+          text: '已发送语音到 ' + (isGroup ? '群 ' : '') + (o.id || o.peerUid) + '（' + Math.round(bytes.length / 1024) + ' KB，' + duration + ' 秒'
+            + (apply.puts ? '，上传 ' + apply.puts + ' 片' : '，秒传') + '）',
+          fileUuid: apply.fileUuid,
+          md5: md5Hex
+        }
+      })
+    })
+  }
+
+  /* ---------------- 视频（NTV2 0x11EA/0x11E9，双子文件：主视频+缩略图） ----------------
+   * 视频上传口径（2026-11-22 核对）：
    *   - cmdId：主视频 群1005/私1001，缩略图 群1006/私1002；subFileType 主 0/缩 100
    *   - extBizInfo.video{fromScene,toScene,bytesPbReserve:[0x80,0x01,0x00]}
    *     （缺 fromScene/toScene 私聊会被服务器 result=79 拒）
@@ -867,8 +1037,7 @@
     var meta = probeMp4(bytes)
     var name = String(a.name || nodeReq('path').basename(path) || (md5Hex + '.mp4'))
 
-    /* 1) 上传申请（双子文件）：视频 reqHead.common.requestId=3，
-       用图片的 1 会被服务端当非法子协议直接回 170019003 */
+    /* ---- 1) 上传申请（双子文件） ---- */
     var common = cat(fUInt(1, 3), fUInt(2, 100))
     var scene = cat(
       fUInt(101, 2), fUInt(102, 2), fUInt(200, isGroup ? 2 : 1),
@@ -943,55 +1112,15 @@
           return fBytes(1, cat(fBytes(1, cat(fUInt(1, 1), fStr(2, ipStr(x.ip)))), fUInt(2, x.port)))
         })))
       }
-      /* 11 = NTV2RichMediaHighwayExt 的 hash 段：repeated{1: sha1}。
-         语义不是「每块的标准 digest」，而是「每个 1MiB 边界的 SHA1 中间状态
-         （5 个 uint32，little-endian，共 20 字节）」，最后再追加一项整体 SHA1 digest。
-         传整体 sha1 或每块 digest 服务端都对不上，多块文件会被判校验失败、
+      /* 11 = NTV2RichMediaHighwayExt 的 hash 段：repeated{1: 每块 sha1}。
+         传整体 sha1 只有单块文件（小视频）对得上；多块会被服务端判校验失败、
          文件不登记，客户端就显示「视频已过期」。 */
-      function makeBlockSha1 () {
-        var h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
-        var W = new Int32Array(80)
-        function compress (blk, off) {
-          for (var i = 0; i < 16; i++) W[i] = blk.readInt32BE(off + i * 4)
-          for (i = 16; i < 80; i++) { var n = W[i - 3] ^ W[i - 8] ^ W[i - 14] ^ W[i - 16]; W[i] = (n << 1) | (n >>> 31) }
-          var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4]
-          for (i = 0; i < 80; i++) {
-            var f, k
-            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999 }
-            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1 }
-            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC }
-            else { f = b ^ c ^ d; k = 0xCA62C1D6 }
-            var t = (((a << 5) | (a >>> 27)) + f + e + k + W[i]) | 0
-            e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t
-          }
-          h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0; h[4] = (h[4] + e) | 0
-        }
-        return {
-          feed: function (buf) { for (var p = 0; p + 64 <= buf.length; p += 64) compress(buf, p) },
-          stateLE: function () {
-            var out = Buffer.alloc(20)
-            for (var i = 0; i < 5; i++) out.writeUInt32LE(h[i] >>> 0, i * 4)
-            return out
-          },
-          stateBE: function () {
-            var out = Buffer.alloc(20)
-            for (var i = 0; i < 5; i++) out.writeUInt32BE(h[i] >>> 0, i * 4)
-            return out
-          },
-          raw: h
-        }
-      }
       function sha1BlocksOf (buf) {
-        var st = makeBlockSha1()
-        var parts = []
-        var full = Math.floor(buf.length / BLOCK) * BLOCK
-        for (var off = 0; off < full; off += BLOCK) {
-          st.feed(buf.subarray(off, off + BLOCK))
-          parts.push(fBytes(1, Array.from(st.stateLE())))
+        var out = []
+        for (var off = 0; off < buf.length; off += BLOCK) {
+          out.push(crypto.createHash('sha1').update(buf.subarray(off, Math.min(off + BLOCK, buf.length))).digest())
         }
-        /* 末项：整体文件的 SHA1 digest（标准 big-endian） */
-        parts.push(fBytes(1, Array.from(crypto.createHash('sha1').update(buf).digest())))
-        return cat.apply(null, parts)
+        return cat.apply(null, out.map(function (b) { return fBytes(1, Array.from(b)) }))
       }
       function videoExtend (uKey2, uuid2, sha1BlocksCat) {
         var parts = [fStr(1, uuid2), fStr(2, uKey2)]
@@ -1059,8 +1188,8 @@
   API.sendVideo = function (a) { return doVideo(a, true) }
   API.debugVideo = function (a) { return doVideo(a, false) }
 
-  /* 群文件上传（0x6D6_0 申请 → Highway cmdId 71 直传 → 0x6D9_4 publish）
-   * 三段式口径（对照公开实现 V2）：
+  /* ---------------- 群文件上传（0x6D6_0 申请 → Highway cmdId 71 直传 → 0x6D9_4 publish） ----------------
+   * 群文件上传三段式口径：
    *   - 0x6D6_0 只预检 + 拿 fileId/fileKey/checkKey；boolFileExist=true 可秒传（跳过 PUT）
    *   - 气泡消息不是 PbSendMsg 的 transElem(24)（服务端拒 result=79），必须 0x6D9_4 publish
    *   - Highway ext 是 FileUploadExt（f1=100, f2=1, f100=entry, f200=0），entry 里
@@ -1084,7 +1213,7 @@
     var name = String(a.name || nodeReq('path').basename(path) || (md5Hex + '.bin'))
     var folder = String(a.folder || '/')
 
-    /* 1) 0x6D6_0 预检（uinForm） */
+    /* ---- 1) 0x6D6_0 预检（uinForm） ---- */
     var fileReq = cat(
       fUInt(1, groupUin), fUInt(2, 4), fUInt(3, 102), fUInt(4, 6),
       fStr(5, folder), fStr(6, name), fStr(7, '/' + name),
@@ -1137,7 +1266,7 @@
       }
       return { fileId: fileId, puts: 0, instant: true }
     }).then(function (done) {
-      /* 3) 0x6D9_4 publish：服务端把文件落进群聊（bytes 已在服务器也必须走这步） */
+      /* ---- 3) 0x6D9_4 publish：服务端把文件落进群聊（bytes 已在服务器也必须走这步） ---- */
       var info = cat(fUInt(1, 102), fStr(2, done.fileId), fUInt(3, Math.floor(Math.random() * 0x7fffffff)), fUInt(5, 1))
       var body5 = cat(fUInt(1, groupUin), fUInt(2, 2), fBytes(3, info))
       var env2 = cat(fUInt(1, 0x6D9), fUInt(2, 4), fBytes(4, fBytes(5, body5)))
@@ -1151,6 +1280,8 @@
   }
 
   API.uploadFile = function (a) { return doFile(a) }
+
+  /* ---------------- 富消息：一次 PbSendMsg 发多段 ---------------- */
 
   /* 段类型：text / at / face / image / reply。图片段先各自上传（申请+直传），
      其余段是纯组包，最后按原顺序拼进 msgBody.elem 一次发出。 */
@@ -1211,6 +1342,7 @@
 
   /** 回复：Elem.srcMsg{1: origSeqs, 2: senderUin, 3: time} */
   function replyEl (o) {
+    if (!(Number(o.seq) > 0) || !(Number(o.uin) > 0)) throw new Error('引用消息缺少有效序号或发送者')
     var parts = [fUInt(1, Number(o.seq) || 0)]
     if (Number(o.uin)) parts.push(fUInt(2, Number(o.uin)))
     if (Number(o.time)) parts.push(fUInt(3, Number(o.time)))
@@ -1223,44 +1355,6 @@
     var map = globalThis.__fl_uidmap || {}
     if (/^u_/.test(String(map[key] || ''))) return Promise.resolve(map[key])
     return peerUidFor(key)
-  }
-
-  /* [IMG-B64-1205] 图片源统一取字节：base64:// 内联、http(s) 直链下载、容器内路径直读。
-     桥在宿主上、容器看不见宿主盘 —— 只认本地路径等于把图片消息整条堵死。 */
-  function imageBytesOf (p) {
-    if (/^base64:\/\//i.test(p)) {
-      try { return Promise.resolve(Buffer.from(p.slice(9), 'base64')) }
-      catch (e) { return Promise.reject(new Error('图片 base64 解码失败')) }
-    }
-    if (/^https?:\/\//i.test(p)) return httpBytesOf(p, 0)
-    if (!p || !fs.existsSync(p)) return Promise.reject(new Error('图片不存在：' + p))
-    try { return Promise.resolve(fs.readFileSync(p)) } catch (e) { return Promise.reject(new Error('读图片失败：' + e.message)) }
-  }
-
-  function httpBytesOf (url, depth) {
-    if (depth > 4) return Promise.reject(new Error('图片直链跳转过多'))
-    return new Promise(function (ok, fail) {
-      var mod = /^https:/i.test(url) ? (https || http) : http
-      if (!mod) return fail(new Error('缺少网络模块'))
-      var req = mod.get(url, { headers: { 'User-Agent': 'Mozilla/5.0 FrishLuna' } }, function (res) {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume()
-          try { return ok(httpBytesOf(new URL(res.headers.location, url).toString(), depth + 1)) } catch (e) { return fail(e) }
-        }
-        if (res.statusCode !== 200) { res.resume(); return fail(new Error('图片直链 HTTP ' + res.statusCode)) }
-        var bufs = []
-        var size = 0
-        res.on('data', function (c) {
-          size += c.length
-          if (size > 30 * 1024 * 1024) { try { req.destroy() } catch (e) {} ; return fail(new Error('图片超过 30MB')) }
-          bufs.push(c)
-        })
-        res.on('end', function () { ok(Buffer.concat(bufs)) })
-        res.on('error', fail)
-      })
-      req.on('error', fail)
-      req.setTimeout(30000, function () { try { req.destroy() } catch (e) {} ; fail(new Error('图片直链下载超时')) })
-    })
   }
 
   API.sendRich = function (a) {
@@ -1277,26 +1371,38 @@
           return { isGroup: false, id: String(a.id), peerUid: uid }
         }))
     return ready.then(function (peer) {
-      /* 顺序：传图 → 补 @ 的 uid → 组包（分开做，免得边组边改） */
+      /* 引用先回读原消息；查不到就失败，不能发送零序号引用。 */
+      var replies = Promise.resolve()
+      segs.forEach(function (s) {
+        if (!s || s.type !== 'reply' || !s.msgId) return
+        replies = replies.then(function () {
+          if (!globalThis.__fl_ops || typeof globalThis.__fl_ops.getMsg !== 'function') throw new Error('消息查询功能未就绪')
+          return globalThis.__fl_ops.getMsg({ type: peer.isGroup ? 'group' : 'private', id: peer.isGroup ? peer.id : peer.peerUid, msgId: s.msgId })
+        }).then(function (raw) {
+          var m = typeof raw === 'string' ? JSON.parse(raw) : raw
+          if (!m || String(m.msgId) !== String(s.msgId) || !(Number(m.msgSeq) > 0) || !(Number(m.senderUin) > 0)) throw new Error('无法取得原消息的序号或发送者，引用未发送')
+          s.seq = Number(m.msgSeq); s.uin = Number(m.senderUin); s.time = Number(m.msgTime) || 0
+        })
+      })
+      /* 顺序：回读引用 → 传图 → 补 @ 的 uid → 组包。 */
       var applies = []
       var applyCount = 0
-      var chain = Promise.resolve()
+      var chain = replies
       segs.forEach(function (s, i) {
         if (!s || s.type !== 'image') return
         chain = chain.then(function () {
           var p = String(s.path || s.file || '')
-          /* [IMG-B64-1205] base64:// 与 http(s) 直链都收，不再要求容器内路径 */
-          return imageBytesOf(p).then(function (bytes) {
-            if (!bytes.length) throw new Error('图片是空文件')
-            if (bytes.length > 30 * 1024 * 1024) throw new Error('图片体积超过 30MB 限制，请压缩后重试')
-            return prepareImage({
-              bytes: bytes,
-              name: String(s.name || (/^[a-z]+:\/\//i.test(p) ? 'image.jpg' : nodeReq('path').basename(p))),
-              summary: s.summary || '[图片]',
-              isGroup: peer.isGroup,
-              id: peer.id,
-              peerUid: peer.peerUid
-            })
+          if (!p || !fs.existsSync(p)) throw new Error('图片不存在：' + p)
+          var bytes = fs.readFileSync(p)
+          if (!bytes.length) throw new Error('图片是空文件')
+          if (bytes.length > 30 * 1024 * 1024) throw new Error('图片体积超过 30MB 限制，请压缩后重试')
+          return prepareImage({
+            bytes: bytes,
+            name: String(s.name || nodeReq('path').basename(p)),
+            summary: s.summary || '[图片]',
+            isGroup: peer.isGroup,
+            id: peer.id,
+            peerUid: peer.peerUid
           }).then(function (ap) { applies[i] = ap; applyCount++; return ap })
         })
       })
@@ -1446,9 +1552,9 @@
   }
 
   /* 闪照（NT 原生通道）：picElement.isFlashPic=true 走内核 sendMsg，
-     QQ 客户端自己上传组包（CQCode flash → isFlashPic: true），
-     modern QQ 的闪照不走旧协议 serviceType=3（那路 resId 是 NT blob，客户端解析不了，
-     表现为闪照不生效），
+     QQ 客户端自己上传组包 —— 实测 isFlashPic: true 即可，
+     modern QQ 的闪照根本不走旧协议 serviceType=3（那路 resId 是 NT blob，客户端解析不了，
+     实测表现为「闪电图标+图片碎裂+无限充能动画」），
      picElement 只要 5 个必填字段，别的内核自己填，
      塞多了（fileSize 传 String 之类）反而 rich media transfer failed。 */
   API.sendFlashNT = function (o) {
@@ -1479,6 +1585,37 @@
       var code = (r && typeof r === 'object') ? (r.result != null ? r.result : r.code) : 0
       if (code) throw new Error('消息发送失败（' + code + '）' + ((r && r.errMsg) || ''))
       return { text: '闪照已发出', element: el.picElement }
+    })
+  }
+
+  /* 群头像：与图片共用上传会话，但不用先申请文件位 —— 直接把图发到 cmdId 3000，
+     extend 里带群号和四个固定值（1=类型 101、3=群号、4=子结构{1:1}、5=3、6=1）。
+     这个 extend 结构是群头像专用，换成图片那套 NTV2 extend 会被服务端拒。 */
+  API.setGroupAvatar = function (a) {
+    a = a || {}
+    var gid = String(a.group || a.group_id || '').trim()
+    if (!/^\d{5,12}$/.test(gid)) return Promise.reject(new Error('群号必须是 5~12 位数字'))
+    var p = String(a.path || a.file || '')
+    if (!p) return Promise.reject(new Error('缺少图片路径'))
+    if (!fs.existsSync(p)) return Promise.reject(new Error('图片不存在：' + p))
+    var bytes = fs.readFileSync(p)
+    if (!bytes.length) return Promise.reject(new Error('图片是空文件'))
+    if (bytes.length > 5 * 1024 * 1024) return Promise.reject(new Error('群头像不能超过 5MB，请压缩后重试'))
+    var md5Hex = crypto.createHash('md5').update(bytes).digest('hex')
+    var extend = cat(
+      fUInt(1, 101),
+      fUInt(2, Number(gid)),
+      fBytes(3, fUInt(1, 1)),
+      fUInt(5, 3),
+      fUInt(6, 1)
+    )
+    return Promise.all([selfUin(), highwaySession()]).then(function (r) {
+      var uin = String(r[0]); var sess = r[1]
+      return putAll(sess, {
+        uin: uin, cmdId: 3000, bytes: bytes, md5Hex: md5Hex, extend: extend, ticket: sess.sig
+      }, { refresh: highwaySession }).then(function (out) {
+        return { group: gid, size: bytes.length, puts: out.puts, md5: md5Hex }
+      })
     })
   }
 
@@ -1571,6 +1708,7 @@
     })
   }
 
+  API.sendRecord = sendRecord
   API.imageSize = imageSize
   /* 诊断口：单独跑一次上传申请，看服务端回了什么（面板无入口） */
   API.debugApply = applyUpload

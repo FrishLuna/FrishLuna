@@ -634,6 +634,16 @@ function translate (action, params) {
         account: m.account
       }
     }
+    case 'sendRecord':
+      return { name: 'sendRecord', args: {
+        type: p.group_id !== undefined ? 'group' : 'private',
+        id: String(p.group_id ?? p.user_id ?? ''),
+        file: String(p.file || ''),
+        duration: Number(p.duration || 1),
+        peerUid: String(p.peer_uid || p.peerUid || ''),
+        voiceFormat: Number(p.voice_format || 1),
+        dryRun: !!p.dry_run
+      } }
     case 'pttTrans':
       return { name: 'pttTrans', args: { type: String(p.type || 'group'), id: String(p.id || ''), meta: p.meta || null } }
     case 'get_version_info':

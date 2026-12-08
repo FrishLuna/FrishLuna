@@ -209,6 +209,14 @@ export async function profileSet ({ nick, sign }) {
   return ok('set_qq_profile', p)
 }
 
+export async function sendRecord ({ type = "group", id, file, duration, peerUid, voiceFormat, dryRun } = {}) {
+  const t0 = Date.now()
+  try {
+    const r = await kernel.call('sendRecord', { type, id, file, duration, peerUid, voiceFormat, dryRun }, 120000)
+    return { ok: true, op: 'sendRecord', human: '发语音', data: r.ret, ms: Date.now() - t0 }
+  } catch (e) { return { ok: false, op: 'sendRecord', human: '发语音', msg: String(e.message || e), ms: Date.now() - t0 } }
+}
+
 export async function pttTrans ({ type = "group", id, meta } = {}) {
   const t0 = Date.now()
   try {
@@ -1028,7 +1036,8 @@ const OPS = {
   mediaRkey, mediaGet, groupFileListOp, groupFileUrlOp, credentialsOp,
   requestsList, requestGroupSet, requestFriendSet,
   probe, devEval, probeCall, kernelListen, findUid, getMsgs, emojiLikesList,
-  pttTrans
+  pttTrans,
+  sendRecord
 }
 
 /* 调试类 op：能在 QQ 进程内执行任意 JS / 调任意内核方法。只锁 op 名不够 ——

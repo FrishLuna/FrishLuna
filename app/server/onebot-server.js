@@ -1086,6 +1086,26 @@ async function handleActionInner (action, params, echo) {
       return base('ok', 0, r, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
+  /* 发语音：file 为本地 silk 路径（file:// 前缀也认），duration 秒 */
+  if (action === 'send_record') {
+    try {
+      let file = String(params.file || '')
+      if (!file) return base('failed', 1400, null, '缺少 file')
+      if (file.startsWith('file://')) file = decodeURIComponent(file.slice(7))
+      const r = await kernel.call('sendRecord', {
+        group_id: params.group_id,
+        user_id: params.user_id,
+        file,
+        duration: Number(params.duration || 1),
+        peer_uid: params.peer_uid,
+        voice_format: Number(params.voice_format || 1),
+        dry_run: !!params.dry_run
+      }, 120000)
+      if (!r.ok) return base('failed', 1500, null, r.err || '发语音失败')
+      return base('ok', 0, typeof r.ret === 'string' ? JSON.parse(r.ret) : (r.ret || {}), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
   /* 语音转文字：先按 msg_id 取整条消息（getMsg 不截断），从 pttElement 拼转写元信息 */
   if (action === 'get_record_text') {
     try {
