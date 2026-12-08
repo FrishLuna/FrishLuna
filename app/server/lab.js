@@ -217,6 +217,13 @@ export async function sendRecord ({ type = "group", id, file, duration, peerUid,
   } catch (e) { return { ok: false, op: 'sendRecord', human: '发语音', msg: String(e.message || e), ms: Date.now() - t0 } }
 }
 
+export async function profileCache () {
+  try {
+    const r = await kernel.call('profileCache', {}, 10000)
+    return { ok: true, op: 'profileCache', human: '用户详情缓存', data: r.ret }
+  } catch (e) { return { ok: false, op: 'profileCache', human: '用户详情缓存', msg: String(e.message || e) } }
+}
+
 export async function pttTrans ({ type = "group", id, meta } = {}) {
   const t0 = Date.now()
   try {
@@ -1037,7 +1044,8 @@ const OPS = {
   requestsList, requestGroupSet, requestFriendSet,
   probe, devEval, probeCall, kernelListen, findUid, getMsgs, emojiLikesList,
   pttTrans,
-  sendRecord
+  sendRecord,
+  profileCache
 }
 
 /* 调试类 op：能在 QQ 进程内执行任意 JS / 调任意内核方法。只锁 op 名不够 ——

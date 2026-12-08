@@ -787,6 +787,8 @@ function shapeRead (action, d, params) {
       }))
     case 'get_group_member_list': {
       const gid = num(params && params.group_id)
+      /* 成员列表带 uin 时顺手回填 uid↔QQ 映射 */
+      try { uidmap.backfill(arrOf(d)) } catch { /* 映射失败不影响列表返回 */ }
       return arrOf(d).map((m) => ({
         group_id: gid,
         user_id: qqOf(m.uid, m.qq ?? m.uin),

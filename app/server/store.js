@@ -251,3 +251,16 @@ export function prune ({ days = 30, keepMessages = 50000, keepEvents = 20000, ke
 }
 
 export const file = DB_FILE
+
+/** 从历史消息取某人最近一次昵称（peer 传群号可限定会话） */
+export function senderNickOf (who, peer) {
+  const key = String(who || '')
+  if (!key) return ''
+  try {
+    const db = ensure()
+    const row = peer
+      ? db.prepare("SELECT sender_nick FROM messages WHERE sender_uin = ? AND peer = ? AND sender_nick != '' ORDER BY time DESC LIMIT 1").get(key, String(peer))
+      : db.prepare("SELECT sender_nick FROM messages WHERE sender_uin = ? AND sender_nick != '' ORDER BY time DESC LIMIT 1").get(key)
+    return row && row.sender_nick ? String(row.sender_nick) : ''
+  } catch { return '' }
+}

@@ -644,6 +644,8 @@ function translate (action, params) {
         voiceFormat: Number(p.voice_format || 1),
         dryRun: !!p.dry_run
       } }
+    case 'profileCache':
+      return { name: 'profileCache', args: {} }
     case 'pttTrans':
       return { name: 'pttTrans', args: { type: String(p.type || 'group'), id: String(p.id || ''), meta: p.meta || null } }
     case 'get_version_info':

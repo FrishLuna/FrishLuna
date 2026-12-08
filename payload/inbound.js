@@ -263,7 +263,7 @@
             name: String(m.peerName || m.chatName || ''),
             last: {
               uin: sender,
-              nick: String(m.sendMemberName || m.sendNickName || ''),
+              nick: String(m.sendMemberName || m.sendNickName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
               text: parts.join(''),
               msgId: mid,
               msgSeq: String(m.msgSeq || ''),
@@ -280,7 +280,7 @@
           /* 本体自发的消息带 senderUin（真 QQ 号），收到的群消息一般只有 uid —— 有就用 */
           uin: (Number(m.senderUin) || 0) ? String(m.senderUin) : sender,
           senderUid: sender,
-          nick: String(m.sendMemberName || m.sendNickName || ''),
+          nick: String(m.sendMemberName || m.sendNickName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
           /* 正文不裁剪：剪了之后 OneBot 事件和消息库都永久丢失后半截，只在显示层遮挡 */
           text: parts.join(''),
           rawTypes: rawTypes.slice(0, 32),

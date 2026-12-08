@@ -386,6 +386,40 @@
       return
     }
 
+    /* 用户详情推送：uid → {uin, nick, remark}。成员列表/消息 sender 缺字段时靠它补。
+       内核的同步接口（getUinByUid/getUserDetailInfo）在 9.9.37 只回受理回执，
+       真实数据走 onUserDetailInfo* 推送，所以必须在这里落缓存。 */
+    if (/^on(User|Profile|Stranger)(Detail|Simple|Core)/i.test(name) || /DetailInfo/i.test(name)) {
+      try {
+        var pbag = globalThis.__fl_profile = globalThis.__fl_profile || {}
+        var walkProfile = function (o, d) {
+          if (!o || typeof o !== 'object' || d > 4) return
+          if (Array.isArray(o)) { o.forEach(function (x) { walkProfile(x, d + 1) }); return }
+          var puid = String(o.uid || o.memberUid || '')
+          if (puid) {
+            var puin = String(o.uin || o.baseUin || o.memberUin || o.uidUin || '')
+            var pnick = String(o.nick || o.nickname || (o.coreInfo && o.coreInfo.nick) || '')
+            var premark = String(o.remark || o.remarkName || '')
+            if (puin || pnick || premark) {
+              var old = pbag[puid] || {}
+              pbag[puid] = {
+                uin: puin || old.uin || '',
+                nick: pnick || old.nick || '',
+                remark: premark || old.remark || '',
+                at: Date.now()
+              }
+            }
+          }
+          var ks = Object.keys(o)
+          for (var ki = 0; ki < ks.length && ki < 40; ki++) {
+            var vv = o[ks[ki]]
+            if (vv && typeof vv === 'object') walkProfile(vv, d + 1)
+          }
+        }
+        for (var ai = 0; ai < args.length; ai++) walkProfile(args[ai], 0)
+      } catch (e) {}
+    }
+
     var kind = ruleOf(name)
     if (!kind) return
 
