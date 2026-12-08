@@ -1535,9 +1535,38 @@
     return b
   }
 
+  /* 成员列表缓存：per-group TTL + inflight 合并。
+   * 大群一次拉 1000+ 人，下游高频调 get_group_member_list 会触发腾讯风控（SnowLuma #42 同款教训）。
+   * 默认 TTL 5 分钟；force:true 强制刷新；同一群的并发请求复用同一个 Promise。 */
+  var MEMBER_LIST_TTL = 5 * 60 * 1000
+  function memberListCache () {
+    return (globalThis.__fl_member_list = globalThis.__fl_member_list || {})
+  }
+
   OPS.groupMembersOidb = function (a) {
     var code = String((a && a.id) || '')
     if (!/^\d{5,12}$/.test(code)) throw new Error('需要群号')
+    var force = !!(a && a.force)
+    var ttl = Number((a && a.ttl) || MEMBER_LIST_TTL)
+    var bag = memberListCache()
+    var hit = bag[code]
+    if (!force && hit) {
+      if (hit.pending) return hit.pending
+      if (hit.json && (Date.now() - (hit.at || 0)) < ttl) return Promise.resolve(hit.json)
+    }
+    var p = fetchAllMembers(code)
+    var entry = bag[code] = { pending: p, json: (hit && hit.json) || null, at: (hit && hit.at) || 0 }
+    p.then(function (js) {
+      entry.pending = null
+      entry.json = js
+      entry.at = Date.now()
+    }, function () {
+      entry.pending = null
+    })
+    return p
+  }
+
+  function fetchAllMembers (code) {
     var all = []
     var pages = 0
     function roleOf (perm) { return perm === 1 ? 'owner' : (perm === 2 ? 'admin' : 'member') }
@@ -1746,7 +1775,11 @@
         function () { return gs.modifyMemberCardName(code, uid, card) }
       ], function () { return '已改名片' })
     }
-    return local()
+    return local().then(function (r) {
+      /* 名片变了：清掉该群成员缓存 */
+      try { if (globalThis.__fl_member_list) delete globalThis.__fl_member_list[String(code)] } catch (e) {}
+      return r
+    })
   }
 
   OPS.groupName = function (a) {
