@@ -1050,6 +1050,46 @@ async function handleActionInner (action, params, echo) {
       return base('ok', 0, d, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
+  /* 加群设置 / 群搜索开关读值：同一条 0x88D_0，字段 7/24/25 与 82/83 */
+  if (action === 'get_group_add_option' || action === 'get_group_search') {
+    const gid = num(params.group_id)
+    if (!gid) return base('failed', 1400, null, '缺少 group_id')
+    try {
+      const raw = await flash.oidb(0x88d, 0, Buffer.from(groupDetailReqHex(gid), 'hex'))
+      const d = parseGroupDetail(raw.toString('hex'))
+      if (!d) return base('failed', 1404, null, `查不到群 ${gid} 的详情`)
+      if (action === 'get_group_add_option') {
+        return base('ok', 0, { group_id: gid, add_type: d.add_type, group_question: d.question, group_answer: d.answer }, '')
+      }
+      return base('ok', 0, { group_id: gid, no_finger_open: d.no_finger_open, no_code_finger_open: d.no_code_finger_open }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* OneBot 标准名补全：公告 / 群文件夹 / 群头像别名 */
+  if (action === '_send_group_notice' || action === 'send_group_notice') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const r = await kernel.call('send_group_notice', { group_id: params.group_id, content: params.content ?? params.text }, 30000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'create_group_file_folder') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const r = await kernel.call('create_group_folder', { group_id: params.group_id, name: params.name ?? params.folder_name }, 30000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      return base('ok', 0, r.ret ?? null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_portrait') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const r = await kernel.call('set_group_avatar', { group_id: params.group_id, file: params.file ?? params.image }, 60000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
   if (action === 'get_group_member_info') {
     const gid = num(params.group_id)
     if (!gid) return base('failed', 1400, null, '缺少 group_id')
