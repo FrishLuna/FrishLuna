@@ -12,6 +12,7 @@
     { group: 'msg', name: 'getMsgs', desc: '群最近消息' },
     { group: 'msg', name: 'getMsg', desc: '按消息 ID 获取一条' },
     { group: 'msg', name: 'msgHistory', desc: '历史消息' },
+    { group: 'group', name: 'switchAnonymousChat', desc: '匿名聊天开关' },
     { group: 'msg', name: 'pttTrans', desc: '语音转文字' },
     { group: 'msg', name: 'recentList', desc: '最近会话' },
     { group: 'group', name: 'essenceList', desc: '精华列表' },
@@ -2202,6 +2203,20 @@
   /* 只读探测：枚举某个服务上「名字匹配正则」的方法，用来确认内核到底提供了什么。
      不调用、不改状态，只列名字，用于查找 API。
      g 传 '__session' 时枚举 session 自身（找 getXxxService 一类的 getter）。 */
+  /* 群匿名聊天开关：ms.switchAnonymousChat(群号, 开关) —— 2 参（REA: needs 2 arguments） */
+  OPS.switchAnonymousChat = function (a) {
+    var ms = svc('getMsgService')
+    if (typeof ms.switchAnonymousChat !== 'function') throw new Error('当前 QQ 版本不支持匿名聊天开关')
+    var code = Number((a && a.id) || 0)
+    var on = !!(a && a.on)
+    if (!code) throw new Error('需要群号')
+    return Promise.resolve(ms.switchAnonymousChat(code, on)).then(function (r) {
+      var code2 = r && typeof r === 'object' ? Number(r.result ?? r.retCode ?? 0) : 0
+      if (code2) throw new Error('设置失败（' + code2 + '）' + (r.errMsg || r.errmsg || ''))
+      return '已' + (on ? '开启' : '关闭') + '群 ' + code + ' 的匿名聊天'
+    })
+  }
+
   OPS.probe = function (a) {
     var s = needSession()
     var getter = String((a && a.g) || 'getMsgService')

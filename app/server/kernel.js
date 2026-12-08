@@ -568,6 +568,8 @@ function translate (action, params) {
     case 'set_group_name':
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 在禁止发送名单内`)
       return { name: 'groupName', args: { id: p.group_id, name: p.group_name ?? p.name } }
+    case 'set_group_anonymous':
+      return { name: 'switchAnonymousChat', args: { id: p.group_id, on: p.enable !== false } }
     case 'send_group_notice':
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 在禁止发送名单内`)
       return { name: 'groupAnnounce', args: { id: p.group_id, text: p.content ?? p.text } }

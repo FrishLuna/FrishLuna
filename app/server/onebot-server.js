@@ -1020,6 +1020,14 @@ async function handleActionInner (action, params, echo) {
   /* 匿名禁言：OneBot 标准 action，上游未落实底层能力，纯协议兼容不依赖内核，
      任何状态都回 ok，避免标准客户端因「未实现」中断。 */
   if (action === 'set_group_anonymous_ban') return base('ok', 0, null, '')
+  if (action === 'set_group_anonymous') {
+    if (kernel.isBlockedGroup(params.group_id)) return base('failed', 1400, null, `群 ${params.group_id} 在禁止发送名单内`)
+    try {
+      const r = await kernel.call('set_group_anonymous', { group_id: params.group_id, enable: params.enable !== false }, 20000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      return base('ok', 0, null, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
   if (!st.online) {
     // 未就绪时显式失败
     return base('failed', 1404, null, '消息服务未连接，操作未执行（请确认 QQ 已启动）')
