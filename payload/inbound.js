@@ -264,6 +264,7 @@
             last: {
               uin: sender,
               nick: String(m.sendMemberName || m.sendNickName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
+          card: String(m.sendMemberName || ''),
               text: parts.join(''),
               msgId: mid,
               msgSeq: String(m.msgSeq || ''),
@@ -273,6 +274,21 @@
           if (RC.q.length > 30) RC.q.length = 30
         } catch (e) { /* 缓存失败不影响消息转发 */ }
 
+        /* 名片/备注落缓存：内核消息对象 sendMemberName 就是群名片，sendRemarkName 是备注 */
+        try {
+          var _pb = globalThis.__fl_profile = globalThis.__fl_profile || {}
+          var _pk = String(sender || '')
+          if (_pk) {
+            var _o = _pb[_pk] || {}
+            var _card = String(m.sendMemberName || '')
+            var _rmk = String(m.sendRemarkName || '')
+            if (_card) _o.card = _card
+            if (_rmk) _o.remark = _rmk
+            _o.nick = _o.nick || String(m.sendNickName || '')
+            _o.at = Date.now()
+            _pb[_pk] = _o
+          }
+        } catch (e) {}
         emit({
           evt: 'msg',
           chat: { type: chatType === 2 ? 'group' : 'private', id: peer },

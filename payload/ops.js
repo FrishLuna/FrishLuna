@@ -1483,10 +1483,13 @@
          MemberInfo not found、getNextMemberList 的 infos 恒空、getGroupMemberCardInfo
          对群里的人常回 Data Not Existed。只能靠 listener 推送攒，攒到就合并进来。 */
       var cache = memberCacheOf(code)
+      /* profile 推送缓存（watch.js 落盘）：成员列表缺 qq/nick/card 时用它补 */
+      var pcache = globalThis.__fl_profile || {}
       var rows = list(raw).map(function (m) {
         var uid = String((m && m.uid) || m || '')
         var hit = cache[uid] || {}
-        return { uid: uid, qq: String(hit.uin || ''), nick: String(hit.nick || ''), card: String(hit.card || '') }
+        var ph = pcache[uid] || {}
+        return { uid: uid, qq: String(hit.uin || ph.uin || ''), nick: String(hit.nick || ph.nick || ''), card: String(hit.card || ph.card || '') }
       }).filter(function (x) { return x.uid })
       if (!rows.length) {
         rows = Object.keys(cache).map(function (uid) {

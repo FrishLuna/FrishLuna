@@ -400,12 +400,14 @@
             var puin = String(o.uin || o.baseUin || o.memberUin || o.uidUin || '')
             var pnick = String(o.nick || o.nickname || (o.coreInfo && o.coreInfo.nick) || '')
             var premark = String(o.remark || o.remarkName || '')
-            if (puin || pnick || premark) {
+            var pcard = String(o.cardName || o.card || o.memberCard || o.memberCardName || '')
+            if (puin || pnick || premark || pcard) {
               var old = pbag[puid] || {}
               pbag[puid] = {
                 uin: puin || old.uin || '',
                 nick: pnick || old.nick || '',
                 remark: premark || old.remark || '',
+                card: pcard || old.card || '',
                 at: Date.now()
               }
             }
