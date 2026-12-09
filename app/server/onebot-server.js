@@ -1212,35 +1212,14 @@ async function handleActionInner (action, params, echo) {
       if (localText) {
         return base('ok', 0, { text: localText, message_id: String(msg.msgId || kid), source: 'local' })
       }
-      const fileName = String(ptt.fileName || '')
-      const md5 = String(ptt.md5HexStr || ptt.fileHash || (fileName.match(/^([0-9a-f]{32})/i) || [])[1] || '').toLowerCase()
-      const vf = (ptt.type && Number(ptt.type.voiceFormat)) || Number(ptt.voiceFormat) || 0
-      const meta = {
-        msgId: String(msg.msgId || kid),
-        senderUin: String(msg.uin || msg.senderUin || ''),
-        peerUin: peer,
-        fileId: Number(ptt.fileId) || 0,
-        md5,
-        duration: Number(ptt.time) || Number(ptt.duration) || 0,
-        size: Number(ptt.fileSize) || 0,
-        format: vf,
-        uuid: String(ptt.fileUuid || ptt.fileId || '')
-      }
-      /* 服务端异步转写：text 空就带退避重发，最多 6 次（约 10s） */
-      let text = ''
-      let pending = false
-      let lastErr = ''
-      for (let i = 0; i < 6; i++) {
-        const tr = await kernel.call('pttTrans', { type: chatType === 2 ? 'group' : 'private', id: peer, meta }, 30000)
-        if (!tr.ok) { lastErr = tr.err || '转写失败'; break }
-        const d = typeof tr.ret === 'string' ? JSON.parse(tr.ret) : (tr.ret || {})
-        text = String(d.text || '')
-        pending = !!d.pending
-        if (text) break
-        await new Promise((res) => setTimeout(res, 2000))
-      }
-      if (!text && lastErr) return base('failed', 1500, { meta }, lastErr)
-      return base('ok', 0, { text, pending: !text && pending, meta }, '')
+      /* 服务端不会自动转写（实测：不点按钮 translateStatus 恒为 0），只能读客户端已转好的结果。
+       * status: 0=未转写 2=成功(text 有值) 3=失败(不可重试，需重发新语音) */
+      const status = Number(ptt.translateStatus) || 0
+      return base('failed', 1500, {
+        message_id: String(msg.msgId || kid),
+        translate_status: status,
+        hint: status === 3 ? '上次转写失败，需重发新语音' : '未转写，请在 QQ 客户端点一次「转文字」'
+      }, status === 3 ? '转写失败' : '未转写')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
