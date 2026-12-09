@@ -108,6 +108,55 @@
     7: 'reply', 8: 'file', 10: 'ark', 11: 'forward', 14: 'markdown'
   }
 
+  /* 元素 -> OneBot11 段（与 app/server/protocol/onebot11.js 的 kernelElementToSegment 对齐）。
+     上报事件除了给人看的 text，还带这份结构，下游才能真正拿到图片/语音/视频。 */
+  function elToSegment (el) {
+    if (!el) return null
+    if (el.textElement && typeof el.textElement.content === 'string') {
+      var t = el.textElement
+      if (Number(t.atType) > 0) {
+        return { type: 'at', data: { qq: Number(t.atType) === 2 ? 'all' : String(t.atNtUid || t.atUid || '') } }
+      }
+      return { type: 'text', data: { text: t.content } }
+    }
+    if (el.picElement) {
+      var p = el.picElement
+      return { type: 'image', data: { file: p.url || p.sourcePath || p.md5HexStr || '', url: p.url || '', md5: p.md5HexStr || '' } }
+    }
+    if (el.pttElement) {
+      var q = el.pttElement
+      return {
+        type: 'record',
+        data: {
+          file: q.url || q.fileName || q.md5HexStr || '',
+          url: q.url || '',
+          file_uuid: q.fileUuid || '',
+          md5: q.md5HexStr || '',
+          duration: Number(q.duration) || 0,
+          size: Number(q.fileSize) || 0
+        }
+      }
+    }
+    if (el.videoElement) return { type: 'video', data: { file: el.videoElement.url || '', url: el.videoElement.url || '' } }
+    if (el.faceElement) {
+      return { type: 'face', data: { id: String(el.faceElement.faceIndex != null ? el.faceElement.faceIndex : (el.faceElement.faceId != null ? el.faceElement.faceId : '')) } }
+    }
+    if (el.marketFaceElement) return { type: 'mface', data: { summary: String(el.marketFaceElement.faceName || '[表情]'), url: String(el.marketFaceElement.url || '') } }
+    if (el.fileElement) {
+      return { type: 'file', data: { file_id: String(el.fileElement.fileId != null ? el.fileElement.fileId : ''), name: String(el.fileElement.fileName || '') } }
+    }
+    if (el.arkElement) return { type: 'json', data: { data: String(el.arkElement.toJson || el.arkElement.bytesData || '') } }
+    if (el.multiMsgElement) return { type: 'forward', data: { id: String(el.multiMsgElement.resId || el.multiMsgElement.msgId || '') } }
+    /* 引用：QQ 字段是 replayMsgId（官方拼写如此） */
+    if (el.replyElement) {
+      var rp = el.replyElement
+      return { type: 'reply', data: { id: String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || rp.msgId || '') } }
+    }
+    /* markdown：OneBot 没有标准段，按纯文本兜底，内容不丢 */
+    if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '[Markdown]') } }
+    return null
+  }
+
   /* 占位文本：一条消息就算全是媒体也要能上报，不许整条丢掉 */
   function describeEl (el) {
     if (!el) return null
@@ -240,12 +289,15 @@
 
     var parts = []
     var rawTypes = []
+    var segs = []
     eo.els.forEach(function (el) {
       var d = describeEl(el)
       if (!d) return
       if (d.type !== null) rawTypes.push(d.type)
       else if (d.kind !== 'unknown') rawTypes.push(d.kind)
       if (d.text) parts.push(d.text)
+      var sg = elToSegment(el)
+      if (sg) segs.push(sg)
     })
 
 
@@ -299,6 +351,7 @@
           nick: String(m.sendMemberName || m.sendNickName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
           /* 正文不裁剪：剪了之后 OneBot 事件和消息库都永久丢失后半截，只在显示层遮挡 */
           text: parts.join(''),
+          segments: segs,
           rawTypes: rawTypes.slice(0, 32),
           msgId: String(m.msgId || ''),
           msgSeq: String(m.msgSeq || ''),

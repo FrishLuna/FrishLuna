@@ -347,6 +347,51 @@ const flLast = new Map()
  * 用 inbound 已经提取好的字段拼一个「文本单段」伪内核消息：
  * 群消息不依赖 uidmap（user_id 允许 null），私聊必须能反查到 QQ 号才有事件。
  */
+/* 入站段 -> 内核元素：入站不需要上传，按字段还原即可，供 onebot11.js 的
+   kernelElementToSegment 反解析成 image/record/video 等段。 */
+function inboundElements (ev, text) {
+  const segs = Array.isArray(ev && ev.segments) ? ev.segments : []
+  const out = []
+  for (const seg of segs) {
+    const d = (seg && seg.data) || {}
+    switch (seg && seg.type) {
+      case 'text':
+        out.push({ elementType: 1, textElement: { content: String(d.text || ''), atType: 0, atUid: '', atTinyId: '', atNtUid: '' } })
+        break
+      case 'at':
+        out.push({ elementType: 1, textElement: { content: String(d.qq) === 'all' ? '@全体成员' : '@' + d.qq, atType: String(d.qq) === 'all' ? 2 : 1, atUid: '', atTinyId: '', atNtUid: String(d.qq) } })
+        break
+      case 'image':
+        out.push({ elementType: 2, picElement: { url: String(d.url || d.file || ''), sourcePath: String(d.file || ''), md5HexStr: String(d.md5 || '') } })
+        break
+      case 'record':
+        out.push({ elementType: 4, pttElement: { url: String(d.url || d.file || ''), fileUuid: String(d.file_uuid || ''), md5HexStr: String(d.md5 || ''), duration: Number(d.duration) || 0, fileSize: Number(d.size) || 0 } })
+        break
+      case 'video':
+        out.push({ elementType: 5, videoElement: { url: String(d.url || d.file || '') } })
+        break
+      case 'face':
+        out.push({ elementType: 6, faceElement: { faceIndex: Number(d.id) || 0, faceId: Number(d.id) || 0, faceType: 1, faceText: '' } })
+        break
+      case 'json':
+        out.push({ elementType: 10, arkElement: { toJson: String(d.data || ''), bytesData: '' } })
+        break
+      case 'file':
+        out.push({ elementType: 3, fileElement: { fileId: String(d.file_id || ''), fileName: String(d.name || '') } })
+        break
+      case 'reply':
+        out.push({ elementType: 7, replyElement: { replayMsgId: String(d.id || '') } })
+        break
+      default:
+        break
+    }
+  }
+  if (!out.length && text) {
+    out.push({ elementType: 1, textElement: { content: text, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } })
+  }
+  return out
+}
+
 function feedKernelFromPayload (ev) {
   try {
     const isGroup = !!(ev.chat && ev.chat.type === 'group')
@@ -368,9 +413,7 @@ function feedKernelFromPayload (ev) {
       msgId: String(ev.msgId || ''),
       msgSeq: String(ev.msgSeq || ''),
       msgTime: Number(ev.at) || Date.now(),
-      msgElements: text
-        ? [{ elementType: 1, textElement: { content: text, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } }]
-        : []
+      msgElements: inboundElements(ev, text)
     }
     /* 多账号：把来源账号透传给 kernel，否则广播的 self_id 恒为全局当前号，
        双号同端口时另一个账号的事件被客户端按 self_id 过滤掉 */

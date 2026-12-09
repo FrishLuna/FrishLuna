@@ -71,6 +71,11 @@ function kernelElementToSegment (el, deps) {
     return { type: 'file', data: { file_id: String(f.fileId ?? ''), name: f.fileName || '' } }
   }
   if (el.arkElement) return { type: 'json', data: { data: el.arkElement.toJson || '' } }
+  if (el.replyElement) {
+    const r = el.replyElement
+    return { type: 'reply', data: { id: String(r.replayMsgId || r.replyMsgId || r.originMsgId || '') } }
+  }
+  if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '[Markdown]') } }
   // 兜底：报类型名，不静默丢
   const kind = UNSUPPORTED_PLACEHOLDER[Object.keys(el).find((k) => k.endsWith('Element')) || ''] || 'unknown'
   return { type: 'text', data: { text: `[${kind}]` } }
