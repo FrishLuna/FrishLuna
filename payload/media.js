@@ -785,7 +785,8 @@
       fStr(2, o.md5Hex),
       fStr(3, o.sha1Hex),
       fStr(4, o.fileName),
-      fBytes(5, cat(fUInt(1, 1), fUInt(2, o.voiceFormat || 1))),
+      /* FileType: type=3 语音, voiceFormat 在字段 4（此前误传 type=1 / picFormat 位） */
+      fBytes(5, cat(fUInt(1, 3), fUInt(4, o.voiceFormat || 1))),
       fUInt(8, Math.max(1, Number(o.duration) || 1))
     )
   }
