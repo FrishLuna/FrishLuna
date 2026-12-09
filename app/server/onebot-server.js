@@ -1207,6 +1207,11 @@ async function handleActionInner (action, params, echo) {
       const els = Array.isArray(msg.elements) ? msg.elements : (typeof msg.elements === 'string' ? JSON.parse(msg.elements) : [])
       const ptt = (els.find((e) => e && e.pttElement) || {}).pttElement
       if (!ptt) return base('failed', 1500, null, '这条消息不是语音')
+      /* 本地已有转写结果直接返回（QQ 客户端转过后 element.text 有值） */
+      const localText = String(ptt.text || '')
+      if (localText) {
+        return base('ok', 0, { text: localText, message_id: String(msg.msgId || kid), source: 'local' })
+      }
       const fileName = String(ptt.fileName || '')
       const md5 = String(ptt.md5HexStr || ptt.fileHash || (fileName.match(/^([0-9a-f]{32})/i) || [])[1] || '').toLowerCase()
       const vf = (ptt.type && Number(ptt.type.voiceFormat)) || Number(ptt.voiceFormat) || 0
