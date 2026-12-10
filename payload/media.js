@@ -1339,13 +1339,7 @@
     return fBytes(1, cat(fStr(1, text), fBytes(12, extra)))
   }
 
-  /** 表情：faceElement{1: index, 2: faceText, 3: faceType}；骰子/包剪锤靠 2+3 */
-  function faceEl (id, faceType, faceText) {
-    var parts = [fUInt(1, Number(id) || 0)]
-    if (faceText) parts.push(fStr(2, String(faceText)))
-    if (faceType) parts.push(fUInt(3, Number(faceType)))
-    return fBytes(2, cat.apply(null, parts))
-  }
+  function faceEl (id) { return fBytes(2, fUInt(1, Number(id) || 0)) }
 
   /** 回复：Elem.srcMsg{1: origSeqs, 2: senderUin, 3: time} */
   function replyEl (o) {
@@ -1420,8 +1414,8 @@
           if (s.type === 'text') { if (String(s.text || '').length) elems.push(textEl(s.text)) }
           else if (s.type === 'at') { elems.push(atEl(s)) }
           else if (s.type === 'face') { elems.push(faceEl(s.id || s.face, s.faceType, s.faceText)) }
-          else if (s.type === 'dice') { elems.push(faceEl(358, 3, '/骰子')) }
-          else if (s.type === 'rps') { elems.push(faceEl(359, 3, '/包剪锤')) }
+          else if (s.type === 'dice') { elems.push(faceEl(358)) }
+          else if (s.type === 'rps') { elems.push(faceEl(359)) }
           else if (s.type === 'reply') { elems.push(replyEl(s)) }
           else if (s.type === 'image') {
             var ap = applies[i]
