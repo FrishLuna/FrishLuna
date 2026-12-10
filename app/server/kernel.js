@@ -183,7 +183,9 @@ function translate (action, params) {
             const qq = String(d.qq ?? d.uin ?? '')
             if (qq === 'all') segs.push({ type: 'at', all: true })
             else segs.push({ type: 'at', uin: Number(qq) || 0, name: d.name })
-          } else if (t === 'face') segs.push({ type: 'face', id: Number(d.id) || 0 })
+          } else if (t === 'face') segs.push({ type: 'face', id: Number(d.id) || 0, faceType: d.faceType != null ? Number(d.faceType) : undefined, faceText: d.faceText })
+          else if (t === 'dice') segs.push({ type: 'dice' })
+          else if (t === 'rps') segs.push({ type: 'rps' })
           else if (t === 'image') segs.push({ type: 'image', path: String(d.file ?? d.path ?? ''), summary: d.summary })
           else if (t === 'reply') segs.push({ type: 'reply', seq: Number(d.seq) || 0, uin: Number(d.qq) || 0 })
           /* json 段（卡片）。和 text 可以混排，和图片/@等不能（卡片走 ms.sendMsg
