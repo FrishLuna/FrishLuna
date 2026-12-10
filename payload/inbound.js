@@ -154,6 +154,12 @@
     }
     /* markdown：OneBot 没有标准段，按纯文本兜底，内容不丢 */
     if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '[Markdown]') } }
+    if (el.multiForwardMsgElement) return { type: 'forward', data: { id: String(el.multiForwardMsgElement.resId || el.multiForwardMsgElement.msgId || '') } }
+    if (el.structLongMsgElement) return { type: 'forward', data: { id: String(el.structLongMsgElement.resId || '') } }
+    if (el.giphyElement) return { type: 'image', data: { file: String(el.giphyElement.url || ''), url: String(el.giphyElement.url || '') } }
+    if (el.walletElement) return { type: 'text', data: { text: '[红包]' } }
+    /* 灰条提示（撤回/入群/系统消息）不是用户内容，不转段 */
+    if (el.grayTipElement) return null
     return null
   }
 
@@ -161,7 +167,27 @@
   function describeEl (el) {
     if (!el) return null
     var t = (typeof el.elementType === 'number') ? el.elementType : null
-    var r = { type: t, kind: TYPE_NAME[t] || 'unknown', text: '' }
+    /* elementType 只是包装类型（实测 8 也可能是图片），真实类型看哪个 *Element 非空 */
+    var kind = el.textElement ? 'text'
+      : el.picElement ? 'image'
+      : el.pttElement ? 'record'
+      : el.videoElement ? 'video'
+      : el.faceElement ? 'face'
+      : el.marketFaceElement ? 'mface'
+      : el.fileElement ? 'file'
+      : el.arkElement ? 'ark'
+      : el.multiMsgElement ? 'forward'
+      : (el.multiForwardMsgElement || el.structLongMsgElement) ? 'forward'
+      : el.replyElement ? 'reply'
+      : el.markdownElement ? 'markdown'
+      : el.grayTipElement ? 'graytip'
+      : el.giphyElement ? 'giphy'
+      : el.liveGiftElement ? 'gift'
+      : el.walletElement ? 'wallet'
+      : el.inlineKeyboardElement ? 'keyboard'
+      : el.textGiftElem ? 'gift'
+      : 'unknown'
+    var r = { type: t, kind: kind, text: '' }
 
     if (el.textElement && typeof el.textElement.content === 'string') {
       r.text = el.textElement.content
@@ -188,6 +214,16 @@
       r.text = '[卡片]'
     } else if (el.replyElement) {
       r.text = ''                      /* 引用本身没有内容，只记类型 */
+    } else if (el.grayTipElement) {
+      r.text = ''                      /* 灰条提示（撤回/入群等），不当正文 */
+    } else if (el.multiForwardMsgElement || el.structLongMsgElement) {
+      r.text = '[聊天记录]'
+    } else if (el.giphyElement) {
+      r.text = '[动图]'
+    } else if (el.walletElement) {
+      r.text = '[红包]'
+    } else if (el.inlineKeyboardElement) {
+      r.text = '[按钮]'
     } else {
       r.text = '[元素:' + (t === null ? '?' : t) + ']'
     }
