@@ -59,6 +59,13 @@ function kernelElementToSegment (el, deps) {
   }
   if (el.faceElement) {
     const f = el.faceElement
+    const ftxt = String(f.faceText || '')
+    const ftype = Number(f.faceType) || 1
+    if (ftype === 3 || ftype === 5) {
+      if (/骰/.test(ftxt)) return { type: 'dice', data: {} }
+      if (/包剪锤|猜拳|石头|剪刀/.test(ftxt)) return { type: 'rps', data: {} }
+      return { type: 'text', data: { text: ftxt ? '[' + ftxt.replace(/^\//, '') + ']' : '[互动表情]' } }
+    }
     return { type: 'face', data: { id: String(f.faceIndex ?? f.faceId ?? '') } }
   }
   if (el.pttElement) {
@@ -248,6 +255,12 @@ export function toKernelElements (message) {
       }
       case 'face':
         out.push({ elementType: 6, faceElement: { faceIndex: Number(d.id) || 0, faceType: 1, faceText: '', faceId: Number(d.id) || 0 } })
+        break
+      case 'dice':
+        out.push({ elementType: 6, faceElement: { faceIndex: 358, faceType: 3, faceText: '/骰子', faceId: 358 } })
+        break
+      case 'rps':
+        out.push({ elementType: 6, faceElement: { faceIndex: 359, faceType: 3, faceText: '/包剪锤', faceId: 359 } })
         break
       default:
         throw new Error(`暂不支持的段类型：${(seg && seg.type) || '空'}（内核媒体上传通道未验证，不支持伪装成文本发送）`)

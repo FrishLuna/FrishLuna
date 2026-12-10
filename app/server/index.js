@@ -373,6 +373,12 @@ function inboundElements (ev, text) {
       case 'face':
         out.push({ elementType: 6, faceElement: { faceIndex: Number(d.id) || 0, faceId: Number(d.id) || 0, faceType: 1, faceText: '' } })
         break
+      case 'dice':
+        out.push({ elementType: 6, faceElement: { faceIndex: 358, faceId: 358, faceType: 3, faceText: '/骰子' } })
+        break
+      case 'rps':
+        out.push({ elementType: 6, faceElement: { faceIndex: 359, faceId: 359, faceType: 3, faceText: '/包剪锤' } })
+        break
       case 'json':
         out.push({ elementType: 10, arkElement: { toJson: String(d.data || ''), bytesData: '' } })
         break

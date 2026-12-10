@@ -139,7 +139,16 @@
     }
     if (el.videoElement) return { type: 'video', data: { file: el.videoElement.url || '', url: el.videoElement.url || '' } }
     if (el.faceElement) {
-      return { type: 'face', data: { id: String(el.faceElement.faceIndex != null ? el.faceElement.faceIndex : (el.faceElement.faceId != null ? el.faceElement.faceId : '')) } }
+      var fe = el.faceElement
+      var ftxt = String(fe.faceText || '')
+      var ftype = Number(fe.faceType) || 1
+      /* faceType: 1 普通 2 大表情 3 特殊(骰子/包剪锤/篮球) 5 互动动作 */
+      if (ftype === 3 || ftype === 5) {
+        if (/骰/.test(ftxt)) return { type: 'dice', data: {} }
+        if (/包剪锤|猜拳|石头|剪刀/.test(ftxt)) return { type: 'rps', data: {} }
+        return { type: 'text', data: { text: ftxt ? '[' + ftxt.replace(/^\//, '') + ']' : '[互动表情]' } }
+      }
+      return { type: 'face', data: { id: String(fe.faceIndex != null ? fe.faceIndex : (fe.faceId != null ? fe.faceId : '')) } }
     }
     if (el.marketFaceElement) return { type: 'mface', data: { summary: String(el.marketFaceElement.faceName || '[表情]'), url: String(el.marketFaceElement.url || '') } }
     if (el.fileElement) {
