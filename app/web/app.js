@@ -667,6 +667,7 @@
        renderFnParams 只会渲染当前 kind 那一条，runFn 也只读那一条。 */
   const FN_CATALOG = {
     read: [
+      { name: 'onebot_actions', desc: '列出 OneBot 已实现的全部 action', op: 'onebotActions', params: [] },
       { name: 'group_list', desc: '本号已加入的群', op: 'groupList', params: [] },
       { name: 'group_member_list', desc: '群成员列表', op: 'groupMembers', params: [
         { key: 'id', label: '群号', kind: 'group', req: true }
@@ -748,6 +749,10 @@
       { name: 'requests_list', desc: '入群申请列表', op: 'requestsList', params: [] }
     ],
     op: [
+      { name: 'onebot_call', desc: '直接调用任意 OneBot action（实验用）', op: 'onebotCall', params: [
+        { key: 'action', label: 'action 名（如 get_group_list）', kind: 'text', req: true },
+        { key: 'params', label: 'params（JSON，可空）', kind: 'json' }
+      ] },
       { name: 'msg_send_text', desc: '发送文本消息', op: 'send', send: true, params: [
         { key: 'type', label: '目标类型', kind: 'kind', def: 'group' },
         { key: 'id', label: '群号', kind: 'group', when: 'group', req: true },
@@ -930,6 +935,7 @@
   }
   /* 分类标签：靠前优先命中；没命中的 op 落「其他」（fnGroupOf 兜底） */
   const FN_GROUPS = [
+    ['onebot', 'OneBot', /^onebot_/],
     ['msg', '消息', /^msg_/],
     ['qzone', '空间', /^(qzone_|send_qzone|delete_qzone|like_qzone|comment_qzone)/],
     ['ai', 'AI 语音', /^ai_/],

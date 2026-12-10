@@ -1045,7 +1045,7 @@ const OPS = {
   probe, devEval, probeCall, kernelListen, findUid, getMsgs, emojiLikesList,
   pttTrans,
   sendRecord,
-  profileCache
+  profileCache, onebotActions, onebotCall
 }
 
 /* 调试类 op：能在 QQ 进程内执行任意 JS / 调任意内核方法。只锁 op 名不够 ——
@@ -1057,6 +1057,24 @@ export function has (op) { return Object.prototype.hasOwnProperty.call(OPS, op) 
 
 /** 统一入口：返回 { ok, msg, data?, list? } */
 /** ctx.account = uin 或 pid：这次调用打给哪个账号（不改当前账号） */
+/* 实验台：列 OneBot 已实现的 action，并可直接调用 */
+export async function onebotActions () {
+  const mod = await import('./onebot-server.js')
+  const list = mod.SUPPORTED_ACTIONS
+  return { ok: true, msg: 'OneBot action（' + list.length + ' 个）', list }
+}
+
+export async function onebotCall ({ action, params } = {}) {
+  const a = String(action || '').trim()
+  if (!a) return { ok: false, msg: '缺少 action' }
+  const mod = await import('./onebot-server.js')
+  let p = params
+  if (typeof p === 'string') {
+    try { p = p.trim() ? JSON.parse(p) : {} } catch (e) { return { ok: false, msg: 'params 不是合法 JSON：' + String(e.message || e) } }
+  }
+  return mod.handleAction(a, p && typeof p === 'object' ? p : {}, undefined)
+}
+
 export async function run (op, args = {}, ctx = {}) {
   if (DEV_OPS.includes(op) && process.env.FL_DEV_EVAL !== '1') {
     return { ok: false, msg: '调试通道已关闭（需要时用 FL_DEV_EVAL=1 启动面板）' }

@@ -2895,3 +2895,34 @@ export function status () {
 export function _broadcastForTest (ev) {
   broadcast(ev)
 }
+
+/* 已实现的 action 名（实验台列用途） */
+export const SUPPORTED_ACTIONS = [
+  '_debug_raw_elements', '_get_group_notice', '_mark_all_as_read', '_send_group_notice', 'add_custom_face', 'can_send_file',
+  'can_send_image', 'can_send_record', 'can_send_video', 'cancel_group_todo', 'check_url_safely', 'clean_cache',
+  'comment_qzone', 'complete_group_todo', 'create_flash_task', 'create_group_file_folder', 'delete_custom_face', 'delete_flash_file',
+  'delete_friend', 'delete_group_notice', 'delete_qzone_msg', 'download_file', 'download_fileset', 'fetch_custom_face',
+  'fetch_custom_face_detail', 'get_ai_characters', 'get_ai_record', 'get_clientkey', 'get_collection_list', 'get_cookies',
+  'get_credentials', 'get_csrf_token', 'get_csrf_tokens', 'get_file', 'get_fileset_id', 'get_fileset_info',
+  'get_flash_file_list', 'get_flash_file_url', 'get_forward_msg', 'get_friend_msg_history', 'get_friend_with_category', 'get_group_add_option',
+  'get_group_admin_settings', 'get_group_album_list', 'get_group_at_all_remain', 'get_group_detail_info', 'get_group_file_list', 'get_group_file_system_info',
+  'get_group_file_url', 'get_group_files_by_folder', 'get_group_honor_info', 'get_group_info', 'get_group_info_ex', 'get_group_member_info',
+  'get_group_msg_emoji_likes', 'get_group_msg_history', 'get_group_notice', 'get_group_reaction_summary', 'get_group_request_list', 'get_group_requests',
+  'get_group_robot_add_option', 'get_group_root_files', 'get_group_search', 'get_group_shut_list', 'get_group_signed_list', 'get_group_todo_list',
+  'get_image', 'get_login_info', 'get_mini_app_ark', 'get_msg_emoji_likes', 'get_msg_reactions', 'get_online_clients',
+  'get_profile_like', 'get_qzone_cookies', 'get_qzone_feeds', 'get_qzone_msg_detail', 'get_qzone_msg_list', 'get_recent_emoji_catalog',
+  'get_record', 'get_record_text', 'get_rkey', 'get_rkey_server', 'get_robot_uin_range', 'get_share_link',
+  'get_status', 'get_stranger_info', 'get_unidirectional_friend_list', 'get_user_info', 'get_version_info', 'like_qzone',
+  'list_flash_filesets', 'mark_group_msg_as_read', 'mark_msg_as_read', 'mark_private_msg_as_read', 'modify_custom_face', 'move_custom_face_to_front',
+  'nc_get_packet_status', 'nc_get_user_status', 'publish_qzone_msg', 'rename_flash_file', 'rename_group_file', 'send_ark_share',
+  'send_flash_msg', 'send_group_ai_record', 'send_group_ark_share', 'send_group_notice', 'send_group_sign', 'send_like',
+  'send_poke', 'send_qzone_msg', 'send_record', 'send_tuwen_ark', 'set_avatar', 'set_diy_online_status',
+  'set_friend_add_request', 'set_friend_category', 'set_friend_remark', 'set_group_add_option', 'set_group_add_request', 'set_group_anonymous',
+  'set_group_anonymous_ban', 'set_group_file_name', 'set_group_kick_members', 'set_group_leave', 'set_group_member_invite_policy', 'set_group_member_permissions',
+  'set_group_new_member_history_visibility', 'set_group_portrait', 'set_group_reaction', 'set_group_robot_add_option', 'set_group_search', 'set_group_sign',
+  'set_group_special_title', 'set_group_todo', 'set_input_status', 'set_msg_emoji_like', 'set_online_status', 'set_qq_avatar',
+  'set_qq_profile', 'set_qzone_ban', 'set_qzone_msg_right', 'set_restart', 'set_self_long_nick', 'share_group_ex',
+  'share_peer', 'unlike_qzone', 'upload_group_file', 'upload_image_to_qun_album', 'upload_qzone_image', 'upload_video_to_qun_album',
+]
+
+export { handleAction }
