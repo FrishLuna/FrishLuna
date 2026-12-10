@@ -3,6 +3,7 @@ import https from 'node:https'
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import * as kernel from './kernel.js'
+import * as lab from './lab.js'
 import * as bus from './bus.js'
 import { toQq, resolve as resolveUid } from './uidmap.js'
 import * as msgid from './msgid.js'
@@ -954,6 +955,24 @@ export const ACTION_ALIASES = {
 }
 
 /* [QQ-MEDIA-TIMEOUT-1205] 图片/视频/语音要经 QQ 侧上传+转码，15s 常不够（实测 176KB 图连发两次都撞 1401 超时）→ 按消息类型放宽；纯文本仍 15s，别把真故障拖成半分钟 */
+/* OneBot 标准名 -> 已有 lab 能力直调。底层都验证过，这里只做参数翻译。 */
+const OB_DIRECT = {
+  set_group_ban: (p) => lab.groupMute({ id: p.group_id, uid: p.user_id, seconds: p.duration }),
+  set_group_whole_ban: (p) => lab.groupMuteAll({ id: p.group_id, on: p.enable }),
+  set_group_admin: (p) => lab.groupSetAdmin({ id: p.group_id, uid: p.user_id, on: p.enable }),
+  set_group_card: (p) => lab.groupCard({ id: p.group_id, uid: p.user_id, card: p.card }),
+  set_group_name: (p) => lab.groupName({ id: p.group_id, name: p.group_name }),
+  delete_group_file: (p) => lab.groupFileDelete({ id: p.group_id, fileId: p.file_id, folderId: p.busid }),
+  move_group_file: (p) => lab.groupFileMove({ id: p.group_id, fileId: p.file_id, folderId: p.current_parent_directory, fromFolderId: p.target_parent_directory }),
+  set_essence_msg: (p) => lab.essenceSet({ id: p.group_id, msg_id: p.message_id }),
+  delete_essence_msg: (p) => lab.essenceDel({ id: p.group_id, msg_id: p.message_id }),
+  get_essence_msg_list: (p) => lab.essenceList({ id: p.group_id }),
+  get_group_system_msg: (p) => lab.requestsList({ id: p.group_id }),
+  delete_msg: (p) => lab.recall({ msgId: p.message_id }),
+  upload_private_file: () => Promise.resolve({ ok: false, msg: '私聊传文件暂未实现：QQ 私聊文件走独立上传通道，群文件通道不适用' }),
+  get_supported_actions: () => Promise.resolve({ ok: true, list: SUPPORTED_ACTIONS.concat(Object.keys(OB_DIRECT)) })
+}
+
 function mediaTimeoutOf (action, params) {
   const a = String(action)
   /* 视频/文件是分片上传：40MB 要几分钟，60000 会半途判超时（消息其实还在传） */
@@ -967,6 +986,15 @@ function mediaTimeoutOf (action, params) {
 
 async function handleActionInner (action, params, echo) {
   action = ACTION_ALIASES[action] || action
+  const base0 = (status, retcode, data, message) => ({ status, retcode, data, message, echo })
+  if (OB_DIRECT[action]) {
+    try {
+      const r = await OB_DIRECT[action](params && typeof params === 'object' ? params : {})
+      return base0(r && r.ok ? 'ok' : 'failed', r && r.ok ? 0 : 1500, (r && (r.data ?? r.list)) ?? null, (r && r.msg) || '')
+    } catch (e) {
+      return base0('failed', 1500, null, String((e && e.message) || e))
+    }
+  }
   const st = kernel.status()
   const base = (status, retcode, data, message) => ({ status, retcode, data, message, echo })
   /* 开发直通：默认关闭。既要挡别名 fl_eval，也要挡能直达内核调试能力的原始 action，
