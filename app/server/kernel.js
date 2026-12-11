@@ -502,9 +502,16 @@ function translate (action, params) {
     case 'get_forward_msg': {
       const rid = p.res_id ?? p.forward_id
       if (rid) return { name: 'forwardGet', args: { resId: String(rid) } }
-      const kid = msgid.toKernelId(p.message_id)
-      if (!kid) throw new Error(`找不到该转发消息记录（只能查询当前运行期间发送的卡片）`)
-      const meta = msgid.metaOf(p.message_id) || {}
+      /* 标准 OneBot 传的是 id：纯数字按 message_id 翻本机映射，其余字符串本身当 resId */
+      const anyId = p.id ?? p.message_id
+      if (anyId === undefined || anyId === null || anyId === '') {
+        throw new Error('缺少 id：需要 message_id 或 res_id')
+      }
+      const sid = String(anyId)
+      if (!/^\d+$/.test(sid)) return { name: 'forwardGet', args: { resId: sid } }
+      const kid = msgid.toKernelId(sid)
+      if (!kid) throw new Error(`找不到该转发消息记录（message_id ${sid} 不在本机映射表里）`)
+      const meta = msgid.metaOf(sid) || {}
       return {
         name: 'forwardGet',
         args: {

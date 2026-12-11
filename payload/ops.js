@@ -602,7 +602,10 @@
                 return c.length > 0 && !/撤回了一条消息/.test(c)
               }
               return !!(e.picElement || e.videoElement || e.fileElement ||
-                        e.arkElement || e.marketFaceElement || e.pttElement)
+                        e.arkElement || e.marketFaceElement || e.pttElement ||
+                        /* 合并转发/长消息：正文不在 elems 里，只留类型与 resId */
+                        e.multiForwardMsgElement || e.multiMsgElement || e.structLongMsgElement ||
+                        Number(e.elementType) === 16 || Number(e.elementType) === 11)
             })
             return alive ? 'in' : 'gone'
           }
@@ -2116,7 +2119,30 @@
 
   OPS.selfInfo = function () {
     if (selfInfoCache) return Promise.resolve(selfInfoCache)
-    return localSafe()
+    /* 缺成员 uid 就补一次号换 uid：长消息/富消息上传全靠它。
+       回填放后台 —— 首次号换 uid 要逐个服务试探，阻塞会把 probe 和发送一起拖住 */
+    return localSafe().then(function (d) {
+      selfInfoCache = d
+      if (!d.uid && d.uin) selfUidFill(d.uin, d.nick).catch(function () {})
+      return d
+    })
+
+    function selfUidFill (uin, nick) {
+      var run
+      try { run = Promise.resolve(OPS.findUid({ uin: String(uin) })) } catch (e) { run = Promise.reject(e) }
+      return Promise.race([
+        run,
+        new Promise(function (_, rej) { setTimeout(function () { rej(new Error('号换 uid 超时')) }, 12000) })
+      ]).then(function (r) {
+        var j = r
+        if (typeof r === 'string') { try { j = JSON.parse(r) } catch (e) { j = {} } }
+        var uid = String((j && j.uid) || '')
+        if (!/^u_/.test(uid)) throw new Error('号换 uid 无结果')
+        selfInfoCache = { uin: String(uin), uid: uid, nick: String(nick || ''), fromGroup: '' }
+        globalThis.__fl_self = selfInfoCache
+        return uid
+      })
+    }
 
     /* 群历史也翻不到时的最后兜底：QQ 的账号数据目录名就是 uin。
        多账号取最近修改的那个（当前活跃号）。 */

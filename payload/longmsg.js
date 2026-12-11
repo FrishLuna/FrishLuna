@@ -331,13 +331,32 @@
     return Array.prototype.slice.call(zlib.gunzipSync(Buffer.from(arr)))
   }
 
+  /* 本号成员 uid：自缓存 → selfInfo → 号换 uid 三级。
+     侧车只回 QQ 号（uid 恒空），少了第三级整条长消息上传直接报错。 */
   function findOwnUid () {
     var info = globalThis.__fl_self || null
     if (info && info.uid) return Promise.resolve(String(info.uid))
     return Promise.resolve(OPS.selfInfo()).then(function (d) {
-      globalThis.__fl_self = d
-      if (!d || !d.uid) throw new Error('未能获取自身标识，无法生成长消息')
-      return String(d.uid)
+      var uin = String((d && d.uin) || '') || String(selfUin() || '')
+      if (d && d.uid) {
+        globalThis.__fl_self = d
+        return String(d.uid)
+      }
+      if (!uin) throw new Error('未能获取自身账号，无法生成长消息')
+      return ownUidByUin(uin, (d && d.nick) || '')
+    })
+  }
+
+  function ownUidByUin (uin, nick) {
+    var run
+    try { run = Promise.resolve(OPS.findUid({ uin: String(uin) })) } catch (e) { run = Promise.reject(e) }
+    return run.then(function (r) {
+      var j = r
+      if (typeof r === 'string') { try { j = JSON.parse(r) } catch (e) { j = {} } }
+      var uid = String((j && j.uid) || '')
+      if (!/^u_/.test(uid)) throw new Error('未能获取自身成员标识，无法生成长消息')
+      globalThis.__fl_self = { uin: String(uin), uid: uid, nick: nick, fromGroup: '' }
+      return uid
     })
   }
 
@@ -791,6 +810,9 @@
       return media.sendRawElems({
         type: o.isGroup ? 'group' : 'private',
         id: o.peer,
+        /* c2c 路由里的 uin 必须是真号：传 uid 进去会被 Number() 成 0，
+           服务端拿到空 uin 就把富元素降级成文本落库 */
+        uin: o.isGroup ? 0 : (Number(o.peerUin) || 0),
         peerUid: o.isGroup ? '' : o.peer,
         elems: [built.elem]
       })
@@ -916,10 +938,27 @@
     })
   }
 
+  /* 私聊目标的成员 uid：调用方给了就用，没给现场号换 uid（没聊过的好友 uidmap 里没有） */
+  function ensurePeerUid (peer, given) {
+    var g = String(given || '')
+    if (/^u_/.test(g)) return Promise.resolve(g)
+    var run
+    try { run = Promise.resolve(OPS.findUid({ uin: String(peer) })) } catch (e) { run = Promise.reject(e) }
+    return run.then(function (r) {
+      var j = r
+      if (typeof r === 'string') { try { j = JSON.parse(r) } catch (e) { j = {} } }
+      var uid = String((j && j.uid) || '')
+      if (!/^u_/.test(uid)) throw new Error('私聊目标换不到成员标识（' + peer + '），未发送')
+      return uid
+    }, function (e) {
+      throw new Error('私聊目标换不到成员标识（' + peer + '）：' + String((e && e.message) || e) + '，未发送')
+    })
+  }
+
   /**
    * 完整合并转发：上传内容 + 发卡片。
    * args: { type, peer, nodes, peerUid? }
-   * 私聊必须给 peerUid（对方的 u_ uid）。
+   * 私聊 peerUid 缺省时自动号换 uid。
    */
   OPS.forwardSend = function (args) {
     var a = args || {}
@@ -928,14 +967,16 @@
     var nodes = a.nodes || []
     if (!/^\d{5,12}$/.test(peer)) throw new Error('目标必须是 5~12 位数字：' + peer)
     if (!nodes.length) throw new Error('转发节点为空')
-    if (!isGroup && !a.peerUid) throw new Error('私聊合并转发需要提供对方的成员标识')
+    var uidP = isGroup ? Promise.resolve('') : ensurePeerUid(peer, a.peerUid)
 
+    return Promise.resolve(uidP).then(function (peerUid) {
     return OPS.forwardUpload({ type: isGroup ? 'group' : 'private', peer: peer, nodes: nodes }).then(function (up) {
       var meta = nodeSummary(nodes)
       if (a.title) { meta.source = String(a.title); meta.prompt = '[' + a.title + ']' }
       var bubble = {
         isGroup: isGroup,
-        peer: isGroup ? peer : (a.peerUid || peer),
+        peer: isGroup ? peer : peerUid,
+        peerUin: Number(peer) || 0,
         resId: up.resId,
         source: meta.source,
         summary: meta.summary,
@@ -963,6 +1004,7 @@
         }
       })
     })
+    })
   }
 
   /**
@@ -983,11 +1025,13 @@
     } else {
       throw new Error('卡片内容为空：需要 json 或 elements')
     }
-    return arkSend({
-      isGroup: isGroup,
-      peer: isGroup ? peer : (a.peerUid || peer),
-      generic: true,
-      elements: els
+    return (isGroup ? Promise.resolve('') : ensurePeerUid(peer, a.peerUid)).then(function (peerUid) {
+      return arkSend({
+        isGroup: isGroup,
+        peer: isGroup ? peer : peerUid,
+        generic: true,
+        elements: els
+      })
     }).then(function (sent) {
       return {
         msgId: sent.msgId,
@@ -1008,19 +1052,21 @@
     var resId = String(a.resId || '')
     if (!/^\d{5,12}$/.test(peer)) throw new Error('目标必须是 5~12 位数字：' + peer)
     if (!resId) throw new Error('resId 为空')
-    if (!isGroup && !a.peerUid) throw new Error('私聊合并转发需要提供对方的成员标识')
     var count = Number(a.count) || 1
     var source = a.source || '聊天记录'
     var news = Array.isArray(a.news) ? a.news : []
-    return arkSend({
-      isGroup: isGroup,
-      peer: isGroup ? peer : (a.peerUid || peer),
-      resId: resId,
-      source: source,
-      summary: '查看' + count + '条转发消息',
-      prompt: '[聊天记录]',
-      news: news,
-      tSum: count
+    var uidP = isGroup ? Promise.resolve('') : ensurePeerUid(peer, a.peerUid)
+    return uidP.then(function (peerUid) {
+      return arkSend({
+        isGroup: isGroup,
+        peer: isGroup ? peer : peerUid,
+        resId: resId,
+        source: source,
+        summary: '查看' + count + '条转发消息',
+        prompt: '[聊天记录]',
+        news: news,
+        tSum: count
+      })
     }).then(function (sent) {
       return { resId: resId, msgId: sent.msgId, message_id: sent.msgId, uniseq: sent.uniseq }
     })

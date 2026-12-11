@@ -747,6 +747,16 @@ function elemsToSegments (elements) {
     else if (e.fileElement) out.push({ type: 'file', data: { file: String(e.fileElement.fileName ?? ''), file_size: num(e.fileElement.fileSize) } })
     else if (e.replyElement) out.push({ type: 'reply', data: { seq: String(e.replyElement.replayMsgSeq ?? '') } })
     else if (e.arkElement) out.push({ type: 'json', data: { data: String(e.arkElement.bytesData ?? '') } })
+    /* 合并转发：三种落库形态（原生 16 / multiMsg / 结构长消息）都归到 forward 段 */
+    else if (e.multiForwardMsgElement || e.multiMsgElement || e.structLongMsgElement) {
+      const fw = e.multiForwardMsgElement || e.multiMsgElement || e.structLongMsgElement
+      out.push({ type: 'forward', data: { id: String(fw.resId || fw.msgId || '') } })
+    }
+    else if (e.richMsgElement || e.lightAppElement) out.push({ type: 'text', data: { text: '[聊天记录]' } })
+    /* 只留类型字段、正文在 msgContent 里的形态：按 elementType 兜底（16 原生 / 11 旧版） */
+    else if (Number(e.elementType) === 16 || Number(e.elementType) === 11) {
+      out.push({ type: 'forward', data: { id: String(e.resId ?? e.multiForwardMsgElement?.resId ?? '') } })
+    }
     else if (e.grayTipElement) out.push({ type: 'text', data: { text: '[系统提示]' } })
   }
   /* 一条消息明明有元素却一个没识别：如实标注，别让客户端拿到空消息以为发了个寂寞 */
@@ -763,6 +773,7 @@ function segsToRaw (segs) {
     if (s.type === 'at') return '@' + (s.data?.display || s.data?.qq || '')
     if (s.type === 'image') return '[图片]'
     if (s.type === 'face') return '[表情]' + (s.data?.text || '')
+    if (s.type === 'forward') return '[聊天记录]'
     return '[' + s.type + ']'
   }).join('')
 }
@@ -2987,6 +2998,9 @@ export const SUPPORTED_ACTIONS = [
   'get_group_system_msg',
   'delete_msg',
   'upload_private_file',
+  'send_group_forward_msg',
+  'send_private_forward_msg',
+  'send_forward_msg',
   'get_supported_actions']
 
 export { handleAction }
