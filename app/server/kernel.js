@@ -606,7 +606,8 @@ function translate (action, params) {
       return { name: 'groupFolderDelete', args: { id: p.group_id, folderId: p.folder_id ?? p.fid } }
     case 'delete_group_file':
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 在禁止发送名单内`)
-      return { name: 'groupFileDelete', args: { id: p.group_id, fileId: p.file_id ?? p.fileId ?? p.uuid, folderId: p.folder_id } }
+      /* OneBot 标准用 busid 表示所在文件夹；面板/实验台用 folder_id，两个都收 */
+      return { name: 'groupFileDelete', args: { id: p.group_id, fileId: p.file_id ?? p.fileId ?? p.uuid, folderId: p.folder_id ?? p.busid } }
     case 'set_group_file_name':
     case 'rename_group_file': /* 注意：内核 renameGroupFile 对旁挂会话恒拒，
         正常路径是 OneBot 层/实验台直走 flash.groupFileRename（OIDB 0x6D6_4），这里是最后的兜底 */
@@ -614,7 +615,9 @@ function translate (action, params) {
       return { name: 'groupFileRename', args: { id: p.group_id, fileId: p.file_id ?? p.fileId ?? p.uuid, name: p.name ?? p.new_name ?? p.file_name, folderId: p.folder_id } }
     case 'move_group_file':
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 在禁止发送名单内`)
-      return { name: 'groupFileMove', args: { id: p.group_id, fileId: p.file_id ?? p.fileId ?? p.uuid, folderId: p.folder_id, fromFolderId: p.from_folder_id } }
+      /* payload 的 dest 是 folderId、src 是 fromFolderId；
+         OneBot 标准 current_parent_directory 是源、target_parent_directory 是目标。 */
+      return { name: 'groupFileMove', args: { id: p.group_id, fileId: p.file_id ?? p.fileId ?? p.uuid, folderId: p.target_parent_directory ?? p.folder_id, fromFolderId: p.current_parent_directory ?? p.from_folder_id } }
     case 'friend_poke':
       /* 原生 MSF 戳一戳只要目标 QQ 号（OIDB uin 字段），不再需要 findUid 查 peerUid */
       return { name: 'poke', args: { type: 'private', uid: String(p.user_id) } }

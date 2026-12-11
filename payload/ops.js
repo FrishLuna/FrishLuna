@@ -364,30 +364,61 @@
        绝不拿旧消息的 id 冒充。 */
     function resolveSent () {
       return new Promise(function (res) {
-        var to = setTimeout(function () { res(null) }, 5000)
-        try {
-          var p = ms.getLatestDbMsgs(body, 5)
-          if (!p || typeof p.then !== 'function') { clearTimeout(to); return res(null) }
-          p.then(function (r) {
-            clearTimeout(to)
-            var arr = list(r && r.msgList)
-            var best = null
-            for (var i = 0; i < arr.length; i++) {
-              var m = arr[i]
-              if (Number(m.recallTime || 0) > 0) continue
-              var els = m.elements || []
-              var txt = ''
-              for (var j = 0; j < els.length; j++) {
-                if (els[j] && els[j].textElement) txt += String(els[j].textElement.content || '')
+        var to = setTimeout(function () { res(null) }, 8000)
+        /* 私聊 peer 可能还是数字 QQ 号（app 侧 uidmap 没记录时）。本地库按 u_ uid
+           存消息，直接拿数字号查必然空，message_id 就永远是 null、撤不回去。
+           先把数字号换成 uid，再回读。 */
+        function query () {
+          try {
+            /* 查询必须用独立 body：发送用的 body.guildId 是 generateMsgUniqueId 真值，
+               拿它去 getLatestDbMsgs 会按 guild 过滤，普通会话一条都查不到。 */
+            var qb = { chatType: chatType, peerUid: String(body.peerUid || ''), guildId: '' }
+            var p = ms.getLatestDbMsgs(qb, 5)
+            if (!p || typeof p.then !== 'function') { clearTimeout(to); return res(null) }
+            p.then(function (r) {
+              clearTimeout(to)
+              var arr = list(r && r.msgList)
+              var best = null
+              for (var i = 0; i < arr.length; i++) {
+                var m = arr[i]
+                if (Number(m.recallTime || 0) > 0) continue
+                var els = m.elements || []
+                var txt = ''
+                for (var j = 0; j < els.length; j++) {
+                  if (els[j] && els[j].textElement) txt += String(els[j].textElement.content || '')
+                }
+                /* 落库时间与本地时钟常有几十秒偏差（服务器时间/批量写入），3 秒窗口会
+                   把刚发的消息判成旧消息。放宽到 2 分钟，再靠 msgSeq 取最新一条保证不认错。 */
+                var fresh = Number(m.msgTime || 0) * 1000 >= startAt - 120000
+                if (txt.trim() === text.trim() && fresh) {
+                  if (!best || Number(m.msgSeq || 0) > Number(best.msgSeq || 0)) best = m
+                }
               }
-              var fresh = Number(m.msgTime || 0) * 1000 >= startAt - 3000
-              if (txt.trim() === text.trim() && fresh) {
-                if (!best || Number(m.msgSeq || 0) > Number(best.msgSeq || 0)) best = m
-              }
+              res(best ? String(best.msgId) : null)
+            }, function () { clearTimeout(to); res(null) })
+          } catch (e) { clearTimeout(to); res(null) }
+        }
+        if (!isGroup && /^\d{5,12}$/.test(peer)) {
+          var cached = (globalThis.__fl_uidmap || {})[peer]
+          if (/^u_/.test(String(cached || ''))) {
+            body = { chatType: chatType, peerUid: String(cached), guildId: mid }
+            return query()
+          }
+          try {
+            var fp = OPS.findUid({ uin: peer })
+            if (fp && typeof fp.then === 'function') {
+              fp.then(function (s) {
+                try {
+                  var j = typeof s === 'string' ? JSON.parse(s) : s
+                  if (j && j.uid) body = { chatType: chatType, peerUid: String(j.uid), guildId: mid }
+                } catch (e) {}
+                query()
+              }, function () { query() })
+              return
             }
-            res(best ? String(best.msgId) : null)
-          }, function () { clearTimeout(to); res(null) })
-        } catch (e) { clearTimeout(to); res(null) }
+          } catch (e) { /* findUid 失败就按原样查，至少群/已知 uid 场景不受影响 */ }
+        }
+        query()
       })
     }
 

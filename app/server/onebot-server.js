@@ -3,7 +3,6 @@ import https from 'node:https'
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import * as kernel from './kernel.js'
-import * as lab from './lab.js'
 import * as bus from './bus.js'
 import { toQq, resolve as resolveUid } from './uidmap.js'
 import * as msgid from './msgid.js'
@@ -877,6 +876,11 @@ function shapeRead (action, d, params) {
           recalled: num(m.recallTime) > 0
         }
       })
+    case 'get_essence_msg_list': {
+      /* 内核回 {errCode,totalCount,msgs}，OneBot 口径是 {messages}。 */
+      const rows = arrOf(d && d.msgs)
+      return { messages: rows }
+    }
     default:
       return d
   }
@@ -955,22 +959,11 @@ export const ACTION_ALIASES = {
 }
 
 /* [QQ-MEDIA-TIMEOUT-1205] 图片/视频/语音要经 QQ 侧上传+转码，15s 常不够（实测 176KB 图连发两次都撞 1401 超时）→ 按消息类型放宽；纯文本仍 15s，别把真故障拖成半分钟 */
-/* OneBot 标准名 -> 已有 lab 能力直调。底层都验证过，这里只做参数翻译。 */
+/* 标准动作统一交给 kernel 翻译层：它已经做了 member uid 转换、禁发名单检查、
+   会话反查（messages 撤回/精华必须知道属于哪个群或好友）。这里再实现一遍会把它覆盖掉，
+   之前 delete_msg 就因此变成恒失败、move_group_file 的源/目标目录还是反的。 */
 const OB_DIRECT = {
-  set_group_ban: (p) => lab.groupMute({ id: p.group_id, uid: p.user_id, seconds: p.duration }),
-  set_group_whole_ban: (p) => lab.groupMuteAll({ id: p.group_id, on: p.enable }),
-  set_group_admin: (p) => lab.groupSetAdmin({ id: p.group_id, uid: p.user_id, on: p.enable }),
-  set_group_card: (p) => lab.groupCard({ id: p.group_id, uid: p.user_id, card: p.card }),
-  set_group_name: (p) => lab.groupName({ id: p.group_id, name: p.group_name }),
-  delete_group_file: (p) => lab.groupFileDelete({ id: p.group_id, fileId: p.file_id, folderId: p.busid }),
-  move_group_file: (p) => lab.groupFileMove({ id: p.group_id, fileId: p.file_id, folderId: p.current_parent_directory, fromFolderId: p.target_parent_directory }),
-  set_essence_msg: (p) => lab.essenceSet({ id: p.group_id, msg_id: p.message_id }),
-  delete_essence_msg: (p) => lab.essenceDel({ id: p.group_id, msg_id: p.message_id }),
-  get_essence_msg_list: (p) => lab.essenceList({ id: p.group_id }),
-  get_group_system_msg: (p) => lab.requestsList({ id: p.group_id }),
-  delete_msg: (p) => lab.recall({ msgId: p.message_id }),
-  upload_private_file: (p) => lab.uploadPrivateFile({ id: p.user_id, path: p.file, name: p.name }),
-  get_supported_actions: () => Promise.resolve({ ok: true, list: SUPPORTED_ACTIONS.concat(Object.keys(OB_DIRECT)) })
+  get_supported_actions: () => Promise.resolve({ ok: true, list: SUPPORTED_ACTIONS })
 }
 
 function mediaTimeoutOf (action, params) {
@@ -997,6 +990,36 @@ async function handleActionInner (action, params, echo) {
   }
   const st = kernel.status()
   const base = (status, retcode, data, message) => ({ status, retcode, data, message, echo })
+  /* 群系统消息：内核给的是入群申请/邀请列表（seq/notify_type/event_type/target/invitor），
+     直接透出去结构不对，客户端按 {invited_requests,join_requests} 读会全空。
+     这里铺成 OneBot 口径，原始 notify_type/event_type 一并保留，让调用方自己细分。 */
+  if (action === 'get_group_system_msg') {
+    try {
+      const mod = await import('./lab.js')
+      const r = await mod.requestsList({})
+      const rows = (r && r.data) || []
+      const shapeOne = (x) => ({
+        request_id: String(x.flag ?? x.seq ?? ''),
+        requester_uin: Number(x.target_uin ?? (x.target && x.target.uin) ?? 0),
+        requester_nick: String(x.target_name ?? (x.target && x.target.name) ?? ''),
+        group_id: Number(x.group_id || 0),
+        group_name: String(x.group_name || ''),
+        message: String(x.comment || ''),
+        checked: !!x.state,
+        actor: Number(x.operator_uin ?? (x.operator && x.operator.uin) ?? 0),
+        invitor_uin: Number(x.invitor_uin ?? (x.invitor && x.invitor.uin) ?? 0),
+        invitor_nick: String(x.invitor_name ?? (x.invitor && x.invitor.name) ?? ''),
+        notify_type: x.notify_type,
+        event_type: x.event_type
+      })
+      /* 13/16 按「被邀请入群」归集，其余按加群申请；原始字段一并给出便于纠正 */
+      const invited = rows.filter((x) => Number(x.notify_type) === 13 || Number(x.event_type) === 16).map(shapeOne)
+      const joined = rows.filter((x) => !(Number(x.notify_type) === 13 || Number(x.event_type) === 16)).map(shapeOne)
+      return base('ok', 0, { invited_requests: invited, join_requests: joined }, '')
+    } catch (e) {
+      return base('failed', 1500, null, String((e && e.message) || e))
+    }
+  }
   /* 开发直通：默认关闭。既要挡别名 fl_eval，也要挡能直达内核调试能力的原始 action，
      否则只封一个对外名字等于没封。确实要临时 eval 时用 FL_DEV_EVAL=1 启动面板 */
   const DEV_ACTIONS = ['fl_eval', 'fl_status', 'dev_eval', 'probe_call', 'kernel_listen']
@@ -2951,6 +2974,19 @@ export const SUPPORTED_ACTIONS = [
   'set_group_special_title', 'set_group_todo', 'set_input_status', 'set_msg_emoji_like', 'set_online_status', 'set_qq_avatar',
   'set_qq_profile', 'set_qzone_ban', 'set_qzone_msg_right', 'set_restart', 'set_self_long_nick', 'share_group_ex',
   'share_peer', 'unlike_qzone', 'upload_group_file', 'upload_image_to_qun_album', 'upload_qzone_image', 'upload_video_to_qun_album',
-]
+  'set_group_ban',
+  'set_group_whole_ban',
+  'set_group_admin',
+  'set_group_card',
+  'set_group_name',
+  'delete_group_file',
+  'move_group_file',
+  'set_essence_msg',
+  'delete_essence_msg',
+  'get_essence_msg_list',
+  'get_group_system_msg',
+  'delete_msg',
+  'upload_private_file',
+  'get_supported_actions']
 
 export { handleAction }
