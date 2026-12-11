@@ -1380,9 +1380,23 @@
     var fb = cat(fStr(10, o.senderUid), fStr(20, o.receiverUid), fStr(30, o.fileId), fStr(40, o.fileHash))
     var body = cat(fUInt(1, 800), fBytes(10, fb), fUInt(101, 3), fUInt(102, 1), fUInt(200, 1))
     var env = cat(fUInt(1, 0xE37), fUInt(2, 800), fBytes(4, body))
-    return sso('OidbSvcTrpcTcp.0xe37_800', env, { buffer: true }).then(function () {
-      /* 只确认服务端收下了定稿；凭证字段结构未对齐，不构造 field6 */
-      return null
+    return sso('OidbSvcTrpcTcp.0xe37_800', env, { buffer: true }).then(function (rsp) {
+      /* 回执：f4 = 响应体，其 f10 为业务体，f30 为下载路由（metadata） */
+      var raw = Buffer.isBuffer(rsp) ? rsp : Buffer.from(rsp || [])
+      var respBody = first(decode(raw), 4)
+      if (!respBody) return null
+      var box = first(decode(respBody), 10)
+      if (!box) return null
+      var meta = first(decode(box), 30)
+      if (!meta) return null
+      meta = decode(meta)
+      return {
+        field3: Number(first(meta, 3) || 0),
+        field100: toArr(first(meta, 100) || []),
+        field101: toArr(first(meta, 101) || []),
+        field110: Number(first(meta, 110) || 0),
+        timestamp1: Number(first(meta, 130) || 0)
+      }
     }, function () { return null })
   }
 
