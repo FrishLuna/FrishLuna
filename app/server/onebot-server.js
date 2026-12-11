@@ -969,14 +969,14 @@ const OB_DIRECT = {
   get_essence_msg_list: (p) => lab.essenceList({ id: p.group_id }),
   get_group_system_msg: (p) => lab.requestsList({ id: p.group_id }),
   delete_msg: (p) => lab.recall({ msgId: p.message_id }),
-  upload_private_file: () => Promise.resolve({ ok: false, msg: '私聊传文件暂未实现：QQ 私聊文件走独立上传通道，群文件通道不适用' }),
+  upload_private_file: (p) => lab.uploadPrivateFile({ id: p.user_id, path: p.file, name: p.name }),
   get_supported_actions: () => Promise.resolve({ ok: true, list: SUPPORTED_ACTIONS.concat(Object.keys(OB_DIRECT)) })
 }
 
 function mediaTimeoutOf (action, params) {
   const a = String(action)
   /* 视频/文件是分片上传：40MB 要几分钟，60000 会半途判超时（消息其实还在传） */
-  if (/^(send_video|send_file|upload_group_file)$/.test(a)) return 300000
+  if (/^(send_video|send_file|upload_group_file|upload_private_file)$/.test(a)) return 300000
   if (!/^send_/.test(a)) return 15000
   let flat = ''
   try { flat = JSON.stringify((params && params.message) ?? '') } catch { flat = '' }

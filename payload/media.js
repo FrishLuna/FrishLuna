@@ -632,7 +632,40 @@
 
   /* ---------------- 对外：发一张图 ---------------- */
 
+  /* 本号 uin：缓存 → 磁盘目录名 → 内核自述，逐级兜底。
+     群历史那条路在「刚重启且近期没在群里说过话」时会失效。 */
+  function uinFromDisk () {
+    var path = nodeReq('path')
+    if (!fs || !path) return 0
+    var home = (typeof process !== 'undefined' && process.env && process.env.USERPROFILE) || ''
+    if (!home) return 0
+    var bases = [
+      path.join(home, 'Documents', 'Tencent Files'),
+      path.join(home, 'OneDrive', 'Documents', 'Tencent Files')
+    ]
+    for (var bi = 0; bi < bases.length; bi++) {
+      var base = bases[bi]
+      var names = []
+      try { if (!fs.existsSync(base)) continue; names = fs.readdirSync(base) } catch (e) { continue }
+      var best = 0
+      var bestT = 0
+      for (var i = 0; i < names.length; i++) {
+        var n = String(names[i])
+        if (!/^\d{5,12}$/.test(n)) continue
+        var t = 0
+        try { t = fs.statSync(path.join(base, n)).mtimeMs } catch (e) { continue }
+        if (t > bestT) { bestT = t; best = Number(n) }
+      }
+      if (best) return best
+    }
+    return 0
+  }
+
   function selfUin () {
+    var info = globalThis.__fl_self || null
+    if (info && Number(info.uin) > 0) return Promise.resolve(Number(info.uin))
+    var disk = uinFromDisk()
+    if (disk) return Promise.resolve(disk)
     var ops = globalThis.__fl_ops
     if (!ops || typeof ops.selfInfo !== 'function') return Promise.resolve(0)
     return Promise.resolve(ops.selfInfo()).then(function (x) { return Number((x && x.uin) || 0) }, function () { return 0 })
@@ -1280,7 +1313,223 @@
     })
   }
 
-  API.uploadFile = function (a) { return doFile(a) }
+  /* ---------------- 私聊（C2C）离线文件 ----------------
+     链路：0xE37_1700 申请 → highway 直传 → 0xE37_800 定稿 → PbSendMsg 带 FileExtra。
+     接收者不参与，所以对方离线也能发。 */
+
+  var HEAD_MD5_LIMIT = 10002432
+
+  /* 本号 uid（u_xxx）：申请与定稿都要它。缓存里没有就返回空，
+     调用方用 findUid 按 uin 反查（内核那条路可靠得多）。 */
+  function selfUid () {
+    var info = globalThis.__fl_self || null
+    return Promise.resolve(info && info.uid ? String(info.uid) : '')
+  }
+
+  /** 0xE37_1700 申请上传：返回 { fileId, fileHash, exist, host, port, uploadKey } */
+  function privateFileApply (o) {
+    var upload = cat(
+      fStr(10, o.senderUid), fStr(20, o.receiverUid),
+      fUInt(30, o.size), fStr(40, o.name),
+      fBytes(50, Array.from(o.headMd5)), fBytes(60, Array.from(o.sha1)),
+      fStr(70, '/'), fBytes(110, Array.from(o.md5))
+    )
+    var body = cat(fUInt(1, 1700), fBytes(19, upload), fUInt(101, 3), fUInt(102, 1), fUInt(200, 1))
+    var env = cat(fUInt(1, 0xE37), fUInt(2, 1700), fBytes(4, body))
+    return sso('OidbSvcTrpcTcp.0xe37_1700', env, { buffer: true }).then(function (rsp) {
+      var payload = first(decode(rsp), 4)
+      if (!payload) throw new Error('私聊文件申请没有返回数据体')
+      var up = first(decode(payload), 19)
+      up = up ? decode(up) : null
+      if (!up) throw new Error('私聊文件返回体缺 upload 段')
+      var retCode = Number(first(up, 10) || 0)
+      if (retCode) throw new Error('私聊文件上传被拒绝（' + retCode + '）' + utf8(first(up, 20)))
+      var fileId = utf8(first(up, 90))
+      if (!fileId) throw new Error('私聊文件响应缺 fileId')
+
+      var host = ''
+      var port = 0
+      var rtp = first(up, 210)
+      if (rtp) {
+        var ip4 = decode(rtp)
+        var inIP = Number(first(ip4, 3) || 0)
+        var inPort = Number(first(ip4, 4) || 0)
+        if (inIP && inPort) { host = ipStr(inIP); port = inPort }
+      }
+      if (!host) {
+        var httpsHost = utf8(first(up, 150))
+        host = utf8(first(up, 60)) || utf8(first(up, 70)) || utf8(first(up, 130)) || httpsHost || utf8(first(up, 160)) || ''
+        port = httpsHost ? Number(first(up, 140) || 0) : Number(first(up, 80) || 0)
+      }
+      return {
+        fileId: fileId,
+        fileHash: utf8(first(up, 200)),
+        exist: !!Number(first(up, 110) || 0),
+        host: host,
+        port: port,
+        uploadKey: first(up, 220) || first(up, 100) || []
+      }
+    })
+  }
+
+  /** 0xE37_800 定稿：服务端登记下载路由。
+      回执里 field10.field30 是凭证段，但字段号与本端解析器未对齐（实测 183B，
+      内容为 f3=461/f6=fileId/f7=fileName），塞错会害接收方打不开，因此暂不构造
+      field6 —— FileExtra.file 本身已可下载（SnowLuma 线上验证过）。 */
+  function privateFileFinalize (o) {
+    var fb = cat(fStr(10, o.senderUid), fStr(20, o.receiverUid), fStr(30, o.fileId), fStr(40, o.fileHash))
+    var body = cat(fUInt(1, 800), fBytes(10, fb), fUInt(101, 3), fUInt(102, 1), fUInt(200, 1))
+    var env = cat(fUInt(1, 0xE37), fUInt(2, 800), fBytes(4, body))
+    return sso('OidbSvcTrpcTcp.0xe37_800', env, { buffer: true }).then(function () {
+      /* 只确认服务端收下了定稿；凭证字段结构未对齐，不构造 field6 */
+      return null
+    }, function () { return null })
+  }
+
+  /** PbSendMsg：trans0x211 路由 + messageBody.msgContent = FileExtra */
+  function sendC2cFileMsg (o) {
+    var nowSec = Math.floor(Date.now() / 1000)
+    var notOnline = cat(
+      fStr(3, o.fileId),
+      fBytes(4, o.md5),
+      fStr(5, o.name),
+      fUInt(6, o.size),
+      fUInt(9, 1),
+      fUInt(55, nowSec + 7 * 86400),
+      fStr(57, o.fileHash)
+    )
+    var fileExtra = fBytes(1, notOnline)
+    if (o.meta) {
+      var f2 = cat(
+        fUInt(1, o.meta.field110),
+        fStr(4, o.fileId),
+        fStr(5, o.name),
+        fUInt(6, o.meta.field3),
+        fBytes(7, toArr(o.meta.field101)),
+        fBytes(8, toArr(o.meta.field100)),
+        fUInt(9, o.meta.timestamp1),
+        fStr(14, o.fileHash),
+        fStr(15, o.senderUid),
+        fStr(16, o.receiverUid)
+      )
+      fileExtra = fileExtra.concat(fBytes(6, fBytes(2, f2)))
+    }
+    /* 文件消息必须走 trans0x211（RoutingHead 字段 15），常规 c2c 路由服务端拒收 */
+    var routing = fBytes(15, cat(fUInt(2, 4), fStr(8, o.receiverUid)))
+    var content = cat(fUInt(1, 1), fUInt(2, 0))
+    var random = randomU32()
+    var body = cat(
+      fBytes(1, routing),
+      fBytes(2, content),
+      fBytes(3, fBytes(2, fileExtra)),
+      fUInt(5, random),
+      fBytes(12, fUInt(1, nowSec))
+    )
+    return sso('MessageSvc.PbSendMsg', body, { allowNoRaw: true, buffer: true }).then(function (rsp) {
+      var d = null
+      try { d = Buffer.isBuffer(rsp) || rsp instanceof Uint8Array ? decode(rsp) : null } catch (e) {}
+      var result = d ? Number(first(d, 1) || 0) : Number((rsp && rsp.result) || 0)
+      var errMsg = d ? utf8(first(d, 2)) : String((rsp && rsp.errMsg) || '')
+      if (result) throw new Error('服务器拒绝接收（' + result + '）' + errMsg)
+      return {
+        random: random,
+        seq: d ? Number(first(d, 14) || 0) : 0,
+        time: d ? Number(first(d, 3) || 0) : 0
+      }
+    })
+  }
+
+  function doPrivateFile (a) {
+    if (!fs || !crypto) return Promise.reject(new Error('运行环境缺少文件模块'))
+    var path = String((a && a.path) || '')
+    if (!path) return Promise.reject(new Error('缺少文件路径'))
+    if (!fs.existsSync(path)) return Promise.reject(new Error('文件不存在：' + path))
+    var peer = String(a.id || '')
+    if (!/^\d{5,12}$/.test(peer)) return Promise.reject(new Error('私聊目标必须是 QQ 号：' + peer))
+    var bytes = fs.readFileSync(path)
+    var size = bytes.length
+    if (!size) return Promise.reject(new Error('文件是空文件'))
+    if (size > 0xFFFFFFFF) return Promise.reject(new Error('文件超过 4GB 上限'))
+
+    var name = String(a.name || nodeReq('path').basename(path) || 'file.bin')
+    var md5Buf = crypto.createHash('md5').update(bytes).digest()
+    var sha1Buf = crypto.createHash('sha1').update(bytes).digest()
+    var headBuf = crypto.createHash('md5').update(bytes.subarray(0, HEAD_MD5_LIMIT)).digest()
+    var md5Hex = md5Buf.toString('hex')
+    /* 面板知道本号 uin，直接带下来；payload 侧 selfInfo 依赖侧车/群历史，
+       侧车没连时拿不到，走这条兜底。 */
+    var hintUin = Number(a.selfUin) || 0
+    var uinReady = hintUin ? Promise.resolve(hintUin) : selfUin()
+    var uidReady = uinReady.then(function (u) {
+      var cached = globalThis.__fl_self && globalThis.__fl_self.uid
+      if (cached) return String(cached)
+      return u ? peerUidFor(String(u)) : ''
+    })
+
+    return Promise.all([uinReady, uidReady, peerUidFor(peer)]).then(function (r) {
+      var self = r[0]
+      var sUid = r[1]
+      var pUid = r[2]
+      if (!self) throw new Error('尚未识别当前账号')
+      if (!sUid) throw new Error('未取到本号标识（u_xxx）')
+      if (!pUid) throw new Error('私聊 ' + peer + ' 未获取到成员标识：请让对方先发一条消息')
+
+      return privateFileApply({
+        senderUid: sUid, receiverUid: pUid, name: name, size: size,
+        md5: md5Buf, sha1: sha1Buf, headMd5: headBuf
+      }).then(function (ap) {
+        var uploaded = Promise.resolve({ puts: 0 })
+        if (!ap.exist) {
+          if (!ap.host || !ap.port) throw new Error('私聊文件上传地址缺失（fileId=' + ap.fileId + '）')
+          var busiBuff = fUInt(100, Number(self))
+          var fileEntry = cat(
+            fUInt(100, size), fBytes(200, Array.from(md5Buf)), fBytes(300, Array.from(sha1Buf)),
+            fBytes(400, Array.from(md5Buf)), fStr(600, ap.fileId), fBytes(700, toArr(ap.uploadKey))
+          )
+          var clientInfo = cat(fUInt(100, 3), fStr(200, '100'), fUInt(300, 3), fStr(400, '1.1.1'), fUInt(600, 4))
+          var hostCfg = fBytes(200, cat(fBytes(1, cat(fUInt(1, 1), fStr(2, ap.host))), fUInt(2, ap.port)))
+          var entry = cat(
+            fBytes(100, busiBuff), fBytes(200, fileEntry), fBytes(300, clientInfo),
+            fBytes(400, fStr(100, name)), fBytes(500, hostCfg)
+          )
+          var ext = cat(fUInt(1, 100), fUInt(2, 1), fBytes(100, entry), fUInt(200, 1))
+          uploaded = highwaySession().then(function (session) {
+            return putAll(session, {
+              uin: String(self), cmdId: 95, bytes: bytes, md5Hex: md5Hex, extend: ext
+            }, { refresh: highwaySession })
+          })
+        }
+        return uploaded.then(function (put) {
+          return privateFileFinalize({
+            senderUid: sUid, receiverUid: pUid, fileId: ap.fileId, fileHash: ap.fileHash
+          }).then(function (meta) {
+            return sendC2cFileMsg({
+              senderUid: sUid, receiverUid: pUid,
+              fileId: ap.fileId, fileHash: ap.fileHash,
+              name: name, size: size, md5: md5Buf, meta: meta
+            }).then(function (sent) {
+              return {
+                text: '文件已发送到 ' + peer + '（' + name + '，' + (size / 1024).toFixed(1) + ' KB'
+                  + (ap.exist ? '，秒传' : '，上传 ' + ((put && put.puts) || 0) + ' 片')
+                  + (meta ? '' : '，无下载凭证') + '）',
+                file_id: ap.fileId,
+                seq: sent.seq
+              }
+            })
+          })
+        })
+      })
+    })
+  }
+
+  API.uploadFile = function (a) {
+    return (a && a.type === 'group') ? doFile(a) : doPrivateFile(a)
+  }
+  API.privateFile = function (a) { return doPrivateFile(a) }
+
+  API.uploadFile = function (a) {
+    return (a && a.type === 'group') ? doFile(a) : doPrivateFile(a)
+  }
 
   /* ---------------- 富消息：一次 PbSendMsg 发多段 ---------------- */
 
@@ -1720,7 +1969,9 @@
   API._in = {
     apply: applyUpload, session: highwaySession, put: putAll,
     head: highwayHead, frame: packFrame, post: httpPost, rsp: parseHighwayRsp,
-    extend: buildExtend, ipStr: ipStr, fUInt: fUInt, fStr: fStr, fBytes: fBytes, cat: cat
+    extend: buildExtend, ipStr: ipStr, fUInt: fUInt, fStr: fStr, fBytes: fBytes, cat: cat,
+    uinFromDisk: uinFromDisk, privateApply: privateFileApply, privateSend: sendC2cFileMsg,
+    node: { fs: fs, crypto: crypto, path: nodeReq('path') }
   }
   globalThis.__fl_media = API
 })();

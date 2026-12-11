@@ -1013,6 +1013,19 @@ export async function sendVideo ({ type = 'group', id, path: file, name } = {}) 
   }
 }
 
+export async function uploadPrivateFile ({ id, path: file, name } = {}) {
+  const target = toQqId(id)
+  if (!target) return { ok: false, msg: '好友 QQ 号必须是 5~12 位数字' }
+  const f = String(file || '').trim()
+  if (!f) return { ok: false, msg: '要填本机文件的完整路径' }
+  try {
+    const d = await call('upload_private_file', { user_id: target, file: f, name }, 300000)
+    return { ok: true, msg: (d && (d.text || d.msg)) || '文件已发送', data: d }
+  } catch (e) {
+    return { ok: false, msg: e.message, retcode: e.retcode }
+  }
+}
+
 export async function uploadFile ({ id, path: file, name, folderId } = {}) {
   const target = toQqId(id)
   if (!target) return { ok: false, msg: '群号必须是 5~12 位数字' }
@@ -1028,7 +1041,7 @@ export async function uploadFile ({ id, path: file, name, folderId } = {}) {
 }
 
 const OPS = {
-  send, sendImage, sendRich, sendVideo, uploadFile, poke, recall, emojiLike, like, profileSet,
+  send, sendImage, sendRich, sendVideo, uploadFile, uploadPrivateFile, poke, recall, emojiLike, like, profileSet,
   selfInfo, friendList, groupList, recentList, services, groupMembers,
   groupMute, groupMuteAll, groupKick, groupSetAdmin,
   groupCard, groupName, groupAnnounce,

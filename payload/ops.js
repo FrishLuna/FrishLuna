@@ -2085,7 +2085,46 @@
 
   OPS.selfInfo = function () {
     if (selfInfoCache) return Promise.resolve(selfInfoCache)
-    return local()
+    return localSafe()
+
+    /* 群历史也翻不到时的最后兜底：QQ 的账号数据目录名就是 uin。
+       多账号取最近修改的那个（当前活跃号）。 */
+    function selfUinFromDisk () {
+      var fs = nodeReq('fs')
+      var path = nodeReq('path')
+      if (!fs || !path) return 0
+      var home = (typeof process !== 'undefined' && process.env && process.env.USERPROFILE) || ''
+      if (!home) return 0
+      var bases = [
+        path.join(home, 'Documents', 'Tencent Files'),
+        path.join(home, 'OneDrive', 'Documents', 'Tencent Files')
+      ]
+      var best = 0
+      var bestT = 0
+      for (var bi = 0; bi < bases.length; bi++) {
+        var base = bases[bi]
+        var names = []
+        try { if (!fs.existsSync(base)) continue; names = fs.readdirSync(base) } catch (e) { continue }
+        for (var i = 0; i < names.length; i++) {
+          var n = String(names[i])
+          if (!/^\d{5,12}$/.test(n)) continue
+          var t = 0
+          try { t = fs.statSync(path.join(base, n)).mtimeMs } catch (e) { continue }
+          if (t > bestT) { bestT = t; best = Number(n) }
+        }
+        if (best) return best
+      }
+      return best
+    }
+
+    function localSafe () {
+      return local().catch(function (e) {
+        var u = selfUinFromDisk()
+        if (!u) throw e
+        selfInfoCache = { uin: String(u), uid: '', nick: '', fromGroup: '' }
+        return selfInfoCache
+      })
+    }
 
     function local () {
     var s = needSession()

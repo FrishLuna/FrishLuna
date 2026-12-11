@@ -283,6 +283,17 @@ function translate (action, params) {
           base64: String(p.base64 ?? '')
         }
       }
+    /* 私聊文件：0xE37_1700 申请 -> Highway cmdId 95 直传 -> 0xE37_800 定稿 -> PbSendMsg 带 FileExtra */
+    case 'upload_private_file':
+      return {
+        name: 'uploadFile',
+        args: {
+          type: 'private',
+          id: p.user_id,
+          path: String(p.file ?? p.path ?? ''),
+          name: p.name ? String(p.name) : ''
+        }
+      }
     /* 群文件上传：0x6D6_0 申请 → Highway cmdId 71 直传 → 0x6D9_4 publish（三段式） */
     case 'upload_group_file':
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 已在禁止发送名单中，消息未发送`)

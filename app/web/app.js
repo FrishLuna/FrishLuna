@@ -925,6 +925,12 @@
         { key: 'path', label: '视频完整路径', kind: 'text', req: true,
           hint: '本机绝对路径，如 D:\\视频\\a.mp4（mp4 格式）' }
       ] },
+      { name: 'private_file_send', desc: '给好友发文件', op: 'uploadPrivateFile', send: true, params: [
+        { key: 'id', label: '好友 QQ 号', kind: 'friend', req: true },
+        { key: 'path', label: '文件完整路径', kind: 'text', req: true,
+          hint: '本机绝对路径，任意格式都可以' },
+        { key: 'name', label: '显示文件名（可选）', kind: 'text' }
+      ] },
       { name: 'group_file_upload', desc: '上传文件到群', op: 'uploadFile', send: true, params: [
         { key: 'id', label: '群号', kind: 'group', req: true },
         { key: 'path', label: '文件完整路径', kind: 'text', req: true,
@@ -941,7 +947,7 @@
     ['ai', 'AI 语音', /^ai_/],
     ['essence', '精华', /^essence_/],
     ['forward', '转发', /^forward_/],
-    ['gfile', '群文件', /^group_(file|folder)_|group_file_upload/],
+    ['gfile', '群文件', /^group_(file|folder)_|group_file_upload|private_file_/],
     ['gadm', '群管理', /^group_/],
     ['request', '审批', /^request_/],
     ['flash', '闪传', /^flash_/],
