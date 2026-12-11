@@ -1645,18 +1645,29 @@
     try {
       var code = String((a && a.id) || '')
       if (!code) return null
-      var bag = globalThis.__fl_member_list || {}
-      var hit = bag[code]
-      if (!hit || !hit.json) return null
-      var arr = typeof hit.json === 'string' ? JSON.parse(hit.json) : hit.json
-      if (!arr || !arr.length) return null
       var uid = String((a && a.uid) || '')
       var uin = String((a && a.uin) || '')
-      for (var i = 0; i < arr.length; i++) {
-        var m = arr[i]
+      if (!uid && !uin) return null
+      var i, m
+      var hit = (globalThis.__fl_member_list || {})[code]
+      var arr = (hit && hit.json) ? (typeof hit.json === 'string' ? JSON.parse(hit.json) : hit.json) : null
+      for (i = 0; arr && i < arr.length; i++) {
+        m = arr[i]
         if ((uid && String(m.uid) === uid) || (uin && String(m.uin) === uin)) {
           return { role: String(m.role || 'member'), title: String(m.title || ''), card: String(m.card || '') }
         }
+      }
+      /* 第二来源：listener 推送攒下的增量缓存。0xFE7_3 拉不到时只有它能补角色 */
+      var mc = ((globalThis.__fl_member_cache || {}).byGroup || {})[code]
+      if (mc) {
+        var hit2 = (uid && mc[uid]) || null
+        if (!hit2 && uin) {
+          var ks = Object.keys(mc)
+          for (i = 0; i < ks.length; i++) {
+            if (String(mc[ks[i]].uin) === uin) { hit2 = mc[ks[i]]; break }
+          }
+        }
+        if (hit2) return { role: String(hit2.role || 'member'), title: String(hit2.title || ''), card: String(hit2.card || '') }
       }
       return null
     } catch (e) { return null }
@@ -1741,11 +1752,26 @@
         var uid = String((m && m.uid) || m || '')
         var hit = cache[uid] || {}
         var ph = pcache[uid] || {}
-        return { uid: uid, qq: String(hit.uin || ph.uin || ''), nick: String(hit.nick || ph.nick || ''), card: String(hit.card || ph.card || '') }
+        return {
+          uid: uid,
+          qq: String(hit.uin || ph.uin || ''),
+          nick: String(hit.nick || ph.nick || ''),
+          card: String(hit.card || ph.card || ''),
+          /* 内核这条路只给 uid，角色/头衔只能来自推送缓存 */
+          role: String(hit.role || ph.role || ''),
+          title: String(hit.title || ph.title || '')
+        }
       }).filter(function (x) { return x.uid })
       if (!rows.length) {
         rows = Object.keys(cache).map(function (uid) {
-          return { uid: uid, qq: String(cache[uid].uin || ''), nick: String(cache[uid].nick || ''), card: String(cache[uid].card || '') }
+          return {
+            uid: uid,
+            qq: String(cache[uid].uin || ''),
+            nick: String(cache[uid].nick || ''),
+            card: String(cache[uid].card || ''),
+            role: String(cache[uid].role || ''),
+            title: String(cache[uid].title || '')
+          }
         })
       }
       if (!rows.length) return '成员列表加载中，请稍候再试'
@@ -1753,7 +1779,7 @@
         var store = globalThis.__fl_uidmap = (globalThis.__fl_uidmap || {})
         rows.forEach(function (x) { if (/^\d{5,12}$/.test(x.qq)) store[x.qq] = x.uid })
       } catch (e) {}
-      return asText(rows.map(function (x) { return pick(x, ['qq', 'uid', 'nick', 'card']) }))
+      return asText(rows.map(function (x) { return pick(x, ['qq', 'uid', 'nick', 'card', 'role', 'title']) }))
     })
   }
 
@@ -1907,7 +1933,10 @@
       bag[uid] = {
         uin: String(m.uin || m.memberUin || m.baseUin || old.uin || ''),
         nick: String(m.nick || m.nickname || (m.coreInfo && m.coreInfo.nick) || old.nick || ''),
-        card: String(m.cardName || m.card || old.card || '')
+        card: String(m.cardName || m.card || old.card || ''),
+        /* 角色/头衔：推送里有就收下。0xFE7_3 不可用时这是唯一来源 */
+        role: String(m.role || m.memberRole || old.role || ''),
+        title: String(m.specialTitle || m.title || old.title || '')
       }
       st.at = Date.now()
       st.n++
