@@ -386,6 +386,16 @@
             _pb[_pk] = _o
           }
         } catch (e) {}
+        /* 内核消息对象没有角色字段（实测 29 个 key 无 role/memberRole），
+           只能查成员列表缓存；没命中就留空并异步预热一次，下一条消息即可带上。 */
+        var _mr = null
+        try {
+          var _OPS = globalThis.__fl_ops
+          if (chatType === 2 && _OPS && _OPS.memberRoleOf) {
+            _mr = _OPS.memberRoleOf({ id: peer, uid: sender, uin: (Number(m.senderUin) || 0) ? m.senderUin : '' })
+            if (!_mr && _OPS.groupMembersOidb) _OPS.groupMembersOidb({ id: peer }).catch(function () {})
+          }
+        } catch (e) {}
         emit({
           evt: 'msg',
           chat: { type: chatType === 2 ? 'group' : 'private', id: peer },
@@ -393,6 +403,8 @@
           /* 本体自发的消息带 senderUin（真 QQ 号），收到的群消息一般只有 uid —— 有就用 */
           uin: (Number(m.senderUin) || 0) ? String(m.senderUin) : sender,
           senderUid: sender,
+          role: _mr ? _mr.role : '',
+          title: _mr ? _mr.title : '',
           nick: String(m.sendMemberName || m.sendNickName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
           /* 正文不裁剪：剪了之后 OneBot 事件和消息库都永久丢失后半截，只在显示层遮挡 */
           text: parts.join(''),

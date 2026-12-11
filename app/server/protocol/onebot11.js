@@ -1,4 +1,20 @@
 
+/**
+ * 角色取值统一成 OneBot 的 owner/admin/member。
+ * 数据源有两套编码：字符串（成员列表已解析）与 0xFE7_3 原始值
+ * （1=群主 2=管理员 其余普通成员）。统一入口，避免各分支各写一套。
+ */
+function normalizeRole (r) {
+  if (r === undefined || r === null || r === '') return undefined
+  const s = String(r)
+  if (s === 'owner' || s === 'admin' || s === 'member') return s
+  const n = Number(s)
+  if (!Number.isFinite(n)) return 'member'
+  if (n === 1) return 'owner'
+  if (n === 2) return 'admin'
+  return 'member'
+}
+
 const UNSUPPORTED_PLACEHOLDER = {
   picElement: 'image',
   videoElement: 'video',
@@ -124,7 +140,9 @@ export function toMessageEvent (msg, deps) {
       user_id: userQq,
       nickname: msg.sendMemberName || msg.sendNickName || '',
       card: isGroup ? (msg.sendMemberName || '') : undefined,
-      role: msg.role === undefined ? undefined : (Number(msg.role) >= 3 ? 'admin' : Number(msg.role) === 2 ? 'owner' : 'member')
+      role: isGroup ? normalizeRole(msg.role) : undefined,
+      /* 成员自定义头衔：OneBot v11 无标准字段，按扩展键透出，标准客户端忽略即可 */
+      title: isGroup ? String(msg.title || '') : undefined
     }
   }
 }

@@ -416,6 +416,9 @@ function feedKernelFromPayload (ev) {
       senderUid: inUid || inUin,
       sendMemberName: String(ev.nick || ''),
       sendNickName: String(ev.nick || ''),
+      /* payload 从成员列表缓存查出的角色/头衔，没查到就是空串 */
+      role: String(ev.role || ''),
+      title: String(ev.title || ''),
       msgId: String(ev.msgId || ''),
       msgSeq: String(ev.msgSeq || ''),
       msgTime: Number(ev.at) || Date.now(),

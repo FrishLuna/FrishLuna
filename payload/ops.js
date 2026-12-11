@@ -1639,6 +1639,29 @@
     return onePage('').then(function () { return JSON.stringify(all) })
   }
 
+  /* 角色/头衔同步查询：只读成员列表缓存，命中就返回，缺缓存返回 null 且不发请求。
+     入站消息要给 sender.role 填值，这条路径绝不能阻塞消息转发。 */
+  OPS.memberRoleOf = function (a) {
+    try {
+      var code = String((a && a.id) || '')
+      if (!code) return null
+      var bag = globalThis.__fl_member_list || {}
+      var hit = bag[code]
+      if (!hit || !hit.json) return null
+      var arr = typeof hit.json === 'string' ? JSON.parse(hit.json) : hit.json
+      if (!arr || !arr.length) return null
+      var uid = String((a && a.uid) || '')
+      var uin = String((a && a.uin) || '')
+      for (var i = 0; i < arr.length; i++) {
+        var m = arr[i]
+        if ((uid && String(m.uid) === uid) || (uin && String(m.uin) === uin)) {
+          return { role: String(m.role || 'member'), title: String(m.title || ''), card: String(m.card || '') }
+        }
+      }
+      return null
+    } catch (e) { return null }
+  }
+
   OPS.groupMembers = function (a) {
     var gs = svc('getGroupService')
     var code = String((a && a.id) || '')

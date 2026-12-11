@@ -851,7 +851,13 @@ function shapeRead (action, d, params) {
         sender: {
           user_id: qqOf(m.senderUid, m.senderUin),
           uid: String(m.senderUid ?? ''),
-          nickname: ''
+          /* 原始消息自带名片/昵称，别再写死空串：历史读回显示「?」全是这一处造成的 */
+          nickname: String(m.sendMemberName || m.sendNickName || ''),
+          card: String(m.sendMemberName || ''),
+          role: typeof m.role === 'string' && m.role
+            ? m.role
+            : (Number(m.role) === 1 ? 'owner' : Number(m.role) === 2 ? 'admin' : undefined),
+          title: String(m.title || '')
         },
         time: num(m.msgTime),
         recalled: num(m.recallTime) > 0
@@ -881,7 +887,12 @@ function shapeRead (action, d, params) {
           sender: {
             user_id: qqOf(m.uid, m.uin),
             uid: String(m.uid ?? ''),
-            nickname: ''
+            nickname: String(m.sendMemberName || m.sendNickName || ''),
+            card: String(m.sendMemberName || ''),
+            role: typeof m.role === 'string' && m.role
+              ? m.role
+              : (Number(m.role) === 1 ? 'owner' : Number(m.role) === 2 ? 'admin' : undefined),
+            title: String(m.title || '')
           },
           time: num(m.time),
           recalled: num(m.recallTime) > 0
