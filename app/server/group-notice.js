@@ -74,6 +74,22 @@ function parseJson (text) {
 const imgUrl = (id) => 'https://gdynamic.qpic.cn/gdynamic/' + id + '/0'
 const num = (v) => { const n = Number(v); return isFinite(n) ? n : 0 }
 
+/* 公告正文以 HTML 实体存储（换行是 &#10;、空格是 &nbsp;），原样给出会让客户端显示成乱码。
+   只解码实体，标签保留（正文里可能有 <img>/<a>）。 */
+const ENTITY = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+function decodeEntities (s) {
+  return String(s == null ? '' : s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (all, body) => {
+    if (body[0] === '#') {
+      const hex = body[1] === 'x' || body[1] === 'X'
+      const code = parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10)
+      if (!isFinite(code) || code <= 0 || code > 0x10ffff) return all
+      try { return String.fromCodePoint(code) } catch { return all }
+    }
+    const hit = ENTITY[body.toLowerCase()]
+    return hit === undefined ? all : hit
+  })
+}
+
 function mapFeed (feed, sendToNewMembers) {
   const msg = (feed && feed.msg) || {}
   const pics = Array.isArray(msg.pics) ? msg.pics : []
@@ -84,7 +100,7 @@ function mapFeed (feed, sendToNewMembers) {
     notice_id: String((feed && feed.fid) || ''),
     sender_id: num(feed && feed.u),
     publish_time: num(feed && feed.pubt),
-    message: { text: String(msg.text || ''), image, images: image },
+    message: { text: decodeEntities(msg.text), image, images: image },
     read_num: num(feed && feed.read_num),
     type: num(feed && feed.type),
     pinned: num(feed && feed.pinned),

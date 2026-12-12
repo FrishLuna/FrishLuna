@@ -2114,7 +2114,7 @@ async function handleActionInner (action, params, echo) {
 
   /* 群公告：读列表 / 删一条（网页接口，复用空间登录态）；发送走内核 OIDB */
   if (action === 'get_group_notice' || action === '_get_group_notice') {
-    /* 优先内核 getQunNoticeList（不需要网页登录态）；内核拿不到再回退群官网接口 */
+    /* 内核 getQunNoticeList 只对群主/管理员生效（否则恒 10023），失败就换 qun.qq.com 网页接口 */
     let kernelErr = ''
     try {
       const kr = await kernel.call('qun_notice_list', { group_id: params.group_id, start: params.start, count: params.count }, 20000)
@@ -2122,35 +2122,30 @@ async function handleActionInner (action, params, echo) {
         let d = kr.ret
         try { d = typeof d === 'string' ? JSON.parse(d) : d } catch (e) { /* 非 JSON 就原样放回 */ }
         const code = Number(d && d.result)
-        /* 内核用 result 表达业务码：10023 = 当前账号在该群没有管理权限 */
-        if (code && code !== 0) {
-          /* 无权限时试横幅入口（普通成员可能可读），拿不到再如实报权限 */
-          if (code === 10023) {
-            try {
-              const br = await kernel.call('qun_banner_notice', { group_id: params.group_id }, 15000)
-              if (br && br.ok) {
-                let bd = br.ret
-                try { bd = typeof bd === 'string' ? JSON.parse(bd) : bd } catch (e) {}
-                return base('ok', 0, { via: 'banner', notice_list_raw: bd }, '')
-              }
-            } catch (e) { /* 兜底失败按权限处理 */ }
-          }
-          const hint = code === 10023 ? '需要群管理员权限：当前账号在该群不是管理员，读不到公告列表' : ('内核返回 ' + code + (d.errMs ? '：' + d.errMs : ''))
-          return base('failed', 1400, d, hint)
+        if (!code) {
+          const notices = Array.isArray(d && d.notices) ? d.notices : []
+          return base('ok', 0, { group_id: params.group_id, count: notices.length, notices, has_more: !!(d && d.has_more), attach_info: (d && d.attach_info) || '' }, '')
         }
-        const notices = Array.isArray(d && d.notices) ? d.notices : []
-        return base('ok', 0, { group_id: params.group_id, count: notices.length, notices, has_more: !!(d && d.has_more), attach_info: (d && d.attach_info) || '' }, '')
+        kernelErr = '内核返回 ' + code + (d.errMs ? '：' + d.errMs : '')
+      } else {
+        kernelErr = String((kr && (kr.err || kr.msg)) || '内核无响应')
       }
-      kernelErr = String((kr && (kr.err || kr.msg)) || '内核无响应')
     } catch (e) { kernelErr = String((e && e.message) || e) }
     try {
       const r = await groupNotice.list({ group_id: params.group_id, start: params.start, count: params.count })
-      return base('ok', 0, { notices: r.notices }, '')
+      return base('ok', 0, { group_id: params.group_id, count: r.count, notices: r.notices }, '')
     } catch (e) {
       const m = String((e && e.message) || e)
-      /* 群官网要网页登录态：旁挂方式的 cookie 会被回 no login / bkn error，给明确引导而不是甩原始错误 */
-      if (/no login|bkn error|skey type/i.test(m)) return base('failed', 1400, null, '读群公告失败：内核接口不可用（' + kernelErr + '），群官网接口又需要网页登录态；可用浏览器登录该群官网后手动注入 cookie，或改用支持网页登录的协议端')
-      return base('failed', 1500, null, m)
+      /* 网页接口也失败时试横幅入口（普通成员可能可读），最后如实报两条路径的原因 */
+      try {
+        const br = await kernel.call('qun_banner_notice', { group_id: params.group_id }, 15000)
+        if (br && br.ok) {
+          let bd = br.ret
+          try { bd = typeof bd === 'string' ? JSON.parse(bd) : bd } catch (e) {}
+          return base('ok', 0, { via: 'banner', notices: [], notice_list_raw: bd }, '')
+        }
+      } catch (e) { /* 兜底失败按最终错误处理 */ }
+      return base('failed', 1400, null, '读群公告失败：' + kernelErr + '；群官网接口：' + m)
     }
   }
   if (action === 'delete_group_notice') {

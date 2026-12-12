@@ -83,34 +83,40 @@ function jumpCookies (url, depth = 0, jar = {}) {
   })
 }
 
-/** cookie 三件套（uin + skey + p_skey）缓存 10 分钟；clientKey 本身 30 分钟有效。 */
-let jarCache = { jar: null, bkn: '', at: 0, uin: '' }
+/** cookie 三件套（uin + skey + p_skey）按域缓存 10 分钟；clientKey 本身 30 分钟有效。
+ *  skey/p_skey 是按域下发的，拿 qzone 的去打 qun 域会被回 no login。 */
+const jarCacheByHost = new Map()
 
 export async function qzoneAuth (u1Override) {
   const uin = await selfUin()
-  const usable = !u1Override && jarCache.jar && jarCache.uin === uin && jarCache.jar.p_skey &&
-    (Date.now() - jarCache.at) < 10 * 60 * 1000
-  if (usable) return { jar: jarCache.jar, bkn: jarCache.bkn, uin }
+  const u1 = u1Override || `https://qzone.qq.com/${uin}/infocenter`
+  let host = 'qzone.qq.com'
+  try { host = new URL(u1).hostname } catch {}
+  const cached = jarCacheByHost.get(host)
+  const usable = cached && cached.uin === uin && cached.jar.p_skey &&
+    (Date.now() - cached.at) < 10 * 60 * 1000
+  if (usable) return { jar: cached.jar, bkn: cached.bkn, uin }
 
   const ck = await kernelJson('get_client_key', {})
   const jump = formOf([
     ['ptlang', '1033'],
     ['clientuin', uin],
     ['clientkey', ck.clientKey],
-    ['u1', u1Override || `https://qzone.qq.com/${uin}/infocenter`],
+    ['u1', u1],
     ['keyindex', ck.keyIndex || '19']
   ])
   const jar = await jumpCookies('https://ssl.ptlogin2.qq.com/jump?' + jump)
   if (!jar.p_skey) {
-    /* ptlogin2 偶尔 p_skey_forbid，改走 OIDB 0x102A_0 兜底 */
-    const pk = await kernelJson('get_pskey', { domains: ['qzone.qq.com'] })
-    const hit = (pk.items || []).find((it) => it.domain === 'qzone.qq.com' && it.pskey)
+    /* ptlogin2 对部分域直接 p_skey_forbid（qun.qq.com 就是），OIDB 0x102A_0 按域兜底 */
+    const pk = await kernelJson('get_pskey', { domains: [host] })
+    const items = pk.items || []
+    const hit = items.find((it) => it.domain === host && it.pskey) || items.find((it) => it.pskey)
     if (hit) jar.p_skey = hit.pskey
   }
   if (!jar.uin) jar.uin = uin
-  if (!jar.p_skey && !jar.skey) throw new Error('Qzone cookie 采集失败：jump 与 pskey 兜底都没有拿到凭据')
+  if (!jar.p_skey && !jar.skey) throw new Error('网页登录态采集失败：jump 与 pskey 兜底都没有拿到凭据（' + host + '）')
   const bkn = bknOf(jar)
-  if (!u1Override) jarCache = { jar, bkn, at: Date.now(), uin }
+  jarCacheByHost.set(host, { jar, bkn, at: Date.now(), uin })
   return { jar, bkn, uin }
 }
 
