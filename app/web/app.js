@@ -349,6 +349,7 @@
     const pop = document.createElement('div')
     pop.className = 'gpick'
     pop.hidden = true
+    pop.__owner = input
     document.body.appendChild(pop)
 
     let items = []
@@ -358,6 +359,7 @@
     let query = ''
     let seq = 0
     let suppress = false
+    let loaded = false
 
     function place () {
       const r = input.getBoundingClientRect()
@@ -400,19 +402,31 @@
       place()
     }
 
-    async function open (force) {
+    async function open (force, keepQuery) {
       if (suppress) return
       const mine = ++seq
-      query = ''
+      if (!keepQuery) query = input.value || ''
       pop.innerHTML = '<div class="gpick-empty">正在读取…</div>'
       pop.hidden = false
       place()
-      const got = await Promise.resolve()
-        .then(() => cfg.load(force))
+      const pull = (f) => Promise.resolve()
+        .then(() => cfg.load(f))
         .catch((e) => ({ items: [], note: '读取失败：' + (e && e.message ? e.message : e) }))
+      /* 先铺缓存让它立刻可见，再强制拉一次最新。目录类数据带 60 秒缓存，
+         只读缓存会让「刚改的群名 / 刚加的好友」点开时看不到，看着就是下拉不刷新。 */
+      let got = await pull(force)
       if (mine !== seq) return
+      if (!force) {
+        items = Array.isArray(got) ? got : (got && got.items) || []
+        note = (got && got.note) || ''
+        loaded = true
+        if (!pop.hidden && items.length) paint()
+        got = await pull(true)
+        if (mine !== seq) return
+      }
       items = Array.isArray(got) ? got : (got && got.items) || []
       note = (got && got.note) || ''
+      loaded = true
       if (pop.hidden) return
       paint()
     }
@@ -430,12 +444,19 @@
 
     input.setAttribute('autocomplete', 'off')
     input.setAttribute('aria-expanded', 'false')
-    input.addEventListener('focus', () => open(false))
-    input.addEventListener('click', () => { if (pop.hidden) open(false) })
     input.addEventListener('input', () => {
       query = input.value
-      if (items.length) paint()
+      /* 列表还没到手时（写入功能后重渲、上次读回来是空的、首次加载没完成），
+         只记 query 不重绘会让下拉停在「正在读取…」或上一批结果，看着像搜索不响应 */
+      if (!items.length) {
+        if (loaded) paint()
+        else open(true, true)
+        return
+      }
+      paint()
     })
+    input.addEventListener('focus', () => open(false))
+    input.addEventListener('click', () => { if (pop.hidden) open(false) })
     input.addEventListener('blur', () => {
       setTimeout(() => { if (!pop.dataset.hold) close() }, 120)
     })
@@ -488,6 +509,8 @@
   const groupDir = { at: 0, items: [], loading: null, msg: '' }
 
   function loadGroupDir (force) {
+    /* 刚强制拉过就降级为读缓存：下拉一聚焦就会追一次 force，连点不该连轰后端 */
+    if (force && groupDir.at && Date.now() - groupDir.at < 3000) force = false
     if (!force && groupDir.items.length && Date.now() - groupDir.at < 60000) return Promise.resolve(groupDir.items)
     if (groupDir.loading) return groupDir.loading
     groupDir.loading = getJSON('/api/groups' + (force ? '?force=1' : ''))
@@ -535,6 +558,7 @@
   const friendDir = { at: 0, items: [], loading: null, msg: '' }
 
   function loadFriendDir (force) {
+    if (force && friendDir.at && Date.now() - friendDir.at < 3000) force = false
     if (!force && friendDir.items.length && Date.now() - friendDir.at < 60000) return Promise.resolve(friendDir.items)
     if (friendDir.loading) return friendDir.loading
     friendDir.loading = getJSON('/api/friends' + (force ? '?force=1' : ''))
@@ -667,6 +691,10 @@
        renderFnParams 只会渲染当前 kind 那一条，runFn 也只读那一条。 */
   const FN_CATALOG = {
     read: [
+      { name: 'onebot_call', desc: '直接调用任意 OneBot action（实验用）', op: 'onebotCall', params: [
+        { key: 'action', label: 'action 名（如 get_group_list）', kind: 'text', req: true },
+        { key: 'params', label: 'params（JSON，可空）', kind: 'json' }
+      ] },
       { name: 'onebot_actions', desc: '列出 OneBot 已实现的全部 action', op: 'onebotActions', params: [] },
       { name: 'group_list', desc: '本号已加入的群', op: 'groupList', params: [] },
       { name: 'group_member_list', desc: '群成员列表', op: 'groupMembers', params: [
@@ -992,6 +1020,7 @@
     const fn = store.fnPick && store.fnPick[tab]
     if (!fn) {
       box.innerHTML = '<div class="hint" style="grid-column:1/-1">先在上方选一个功能，参数会出现在这里</div>'
+      syncCurlBtn(tab)
       return
     }
     const kindVal = store.fnKind[tab] || 'group'
@@ -1005,7 +1034,7 @@
     for (const p of fn.params) {
       if (p.kind === 'kind') continue
       if (p.when && p.when !== kindVal) continue
-      const id = 'fn-' + tab + '-' + p.key
+      const id = 'fnp-' + tab + '-' + p.key
       const mark = p.req ? '（必填）' : ''
       if (p.kind === 'group' || p.kind === 'friend') {
         rows.push('<label' + (p.wide ? ' class="wide"' : '') + '><span>' + esc(p.label) + mark + '</span>' +
@@ -1024,6 +1053,11 @@
       }
     }
     box.innerHTML = rows.join('')
+    /* 重绘会把旧 input 换掉，但它弹出的浮层挂在 body 上不会跟着走，
+       不清理就会和新浮层叠在一起（切换群聊/好友时最明显） */
+    document.querySelectorAll('body > .gpick').forEach((p) => {
+      if (p.__owner && !p.__owner.isConnected) p.remove()
+    })
     /* 群聊/好友切换：写回 kind 并重渲（when 条件参数跟着显隐） */
     box.querySelectorAll('[data-kindseg] button').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1032,18 +1066,103 @@
         renderFnParams(tab)
       })
     })
-    /* 群号 / 好友 QQ：接上目录下拉，读不到数据也能手填 */
+    /* 群号 / 好友 QQ：接上目录下拉，读不到数据也能手填。
+       同 key 的群/好友两条参数只有当前 kind 那条被渲染出来，这里必须按 when 过滤：
+       否则 group 那条先挂上 picker，friend 那条再到同一个 input 上就被
+       「已挂载」挡掉，切到好友时弹出的仍是群列表。 */
     for (const p of fn.params) {
-      const el = document.getElementById('fn-' + tab + '-' + p.key)
+      if (p.when && p.when !== kindVal) continue
+      const el = document.getElementById('fnp-' + tab + '-' + p.key)
       if (!el) continue
       if (p.kind === 'group') attachGroupPicker(el)
       else if (p.kind === 'friend') attachFriendPicker(el)
     }
+    bindCurlBtn(tab)
   }
 
-  /** 取某条参数的控件（runFn 按这个约定读值） */
+  /** 取某条参数的控件（runFn 按这个约定读值）。
+     前缀用 fnp- 而不是 fn-：参数 key 就叫 params 时会和参数区容器 id
+     fn-<tab>-params 撞车，getElementById 先命中容器，读到的 value 是 undefined。 */
   function fnEl (tab, key) {
-    return document.getElementById('fn-' + tab + '-' + key)
+    return document.getElementById('fnp-' + tab + '-' + key)
+  }
+
+  /* ---------------- 复制 curl（只对 onebot_call 出现） ----------------
+     onebot_call 填的 action / params 本身就是一条标准 OneBot 请求，
+     拼成 curl 可以直接粘到 cmd 里跑。命令里不写任何令牌：
+     面板令牌、OneBot 令牌都不带，需要鉴权时由使用者自己补 Authorization 头。 */
+  function curlCommandOf (tab) {
+    const fn = store.fnPick && store.fnPick[tab]
+    if (!fn || fn.op !== 'onebotCall') return { cmd: '', err: '' }
+    const aEl = fnEl(tab, 'action')
+    const action = aEl ? String(aEl.value || '').trim() : ''
+    if (!action) return { cmd: '', err: '' }
+    const pEl = fnEl(tab, 'params')
+    const raw = pEl ? String(pEl.value || '').trim() : ''
+    let params = {}
+    if (raw) {
+      try { params = JSON.parse(raw) } catch (e) {
+        return { cmd: '', err: 'params 不是合法 JSON：' + ((e && e.message) || e) }
+      }
+    }
+    const cfg = (store.state && store.state.config) || {}
+    const port = Number(cfg.obServerPort) || 5760
+    const body = JSON.stringify({ action, params })
+    /* cmd 里的双引号要转义；body 含中文时先切 65001，否则按本地代码页发送会乱码 */
+    const pre = /[^\x00-\x7f]/.test(body) ? 'chcp 65001>nul & ' : ''
+    const cmd = pre + 'curl -X POST http://127.0.0.1:' + port + '/ ' +
+      '-H "Content-Type: application/json" -d "' + body.replace(/"/g, '\\"') + '"'
+    return { cmd, err: '' }
+  }
+
+  function syncCurlBtn (tab) {
+    const btn = document.getElementById('fn-' + tab + '-curl')
+    if (!btn) return
+    const fn = store.fnPick && store.fnPick[tab]
+    const isCall = !!(fn && fn.op === 'onebotCall')
+    const aEl = isCall ? fnEl(tab, 'action') : null
+    const ready = !!(aEl && String(aEl.value || '').trim())
+    btn.hidden = false
+    btn.disabled = !ready
+    btn.title = !isCall
+      ? '只对 onebot_call 有效：填好 action 后这里会生成可直接执行的 curl'
+      : (ready ? '复制可直接粘到 cmd 执行的 curl 命令（不含令牌）' : '填上 action 名后按钮才可用')
+  }
+
+  function bindCurlBtn (tab) {
+    const box = document.getElementById('fn-' + tab + '-params')
+    /* 参数区每次选功能都重绘 innerHTML，事件只能挂在容器上一份，用标记防重复 */
+    if (box && !box.dataset.curlBound) {
+      box.dataset.curlBound = '1'
+      box.addEventListener('input', () => syncCurlBtn(tab))
+      box.addEventListener('change', () => syncCurlBtn(tab))
+    }
+    syncCurlBtn(tab)
+  }
+
+  async function copyCurl (tab) {
+    /* 端口从状态快照里取；面板还没拉到状态时现取一次，避免复制出不存在的 5760 */
+    if (!store.state) {
+      try { store.state = await getJSON('/api/state') } catch {}
+    }
+    const { cmd, err } = curlCommandOf(tab)
+    if (err) { toast(err, 'error'); return }
+    if (!cmd) { toast('先填 action 名', 'warn'); return }
+    try {
+      await navigator.clipboard.writeText(cmd)
+      toast('已复制 curl 命令（不含令牌）', 'ok')
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = cmd
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      let done = false
+      try { done = document.execCommand('copy') } catch {}
+      ta.remove()
+      toast(done ? '已复制 curl 命令（不含令牌）' : '复制失败，请手动选中', done ? 'ok' : 'error')
+    }
   }
 
   /** 功能选择下拉：函数名 + 淡色中文描述 + 类别标签，可搜索 */
@@ -1228,6 +1347,13 @@
     const oBtn = document.getElementById('fn-op-run')
     if (rBtn) rBtn.addEventListener('click', () => runFn('read'))
     if (oBtn) oBtn.addEventListener('click', () => runFn('op'))
+    const cBtn = document.getElementById('fn-op-curl')
+    if (cBtn) cBtn.addEventListener('click', () => copyCurl('op'))
+    const rCurl = document.getElementById('fn-read-curl')
+    if (rCurl) rCurl.addEventListener('click', () => copyCurl('read'))
+    /* 进页面就摆一个灰按钮：不选功能也知道这里能复制，选到 onebot_call 再解锁 */
+    bindCurlBtn('op')
+    bindCurlBtn('read')
 
     const wipe = $('#lab-wipe')
     if (wipe) {
