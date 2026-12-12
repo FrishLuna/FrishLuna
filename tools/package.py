@@ -19,6 +19,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 各平台必须随包分发的编译产物（源码库不入库，但用户不能自己去编译）
+# macOS 走 CDP 注入，没有原生载荷，因此不需要产物。
 EXTRAS = {
     'windows-x64': [
         'payload/frishluna-payload.dll',
@@ -28,19 +29,42 @@ EXTRAS = {
         'payload/libfrishluna-payload.so',
         'payload/native/frishluna-pkt-linux.node',
     ],
+    'macos-x64': [],
+    'macos-arm64': [],
 }
 
 # 源码里有、但发布包里不要的（开发辅助，用户用不上）
-# 平台专属的启动器：别把 Windows 的 vbs/cmd 塞进 Linux 包，反之亦然
+# 平台专属的启动器/注入器：别把别的平台的塞进来
+_SKIP_WIN_LAUNCHERS = [
+    'app/启动 FrishLuna.vbs',
+    'app/前台运行.cmd',
+    'app/停止面板.cmd',
+]
+_SKIP_UNIX_LAUNCHERS = [
+    'app/start.sh',
+    'app/stop.sh',
+    'app/start.command',
+]
 SKIP_BY_PLATFORM = {
-    'linux-x64': [
-        'app/启动 FrishLuna.vbs',
-        'app/前台运行.cmd',
-        'app/停止面板.cmd',
+    'linux-x64': _SKIP_WIN_LAUNCHERS + [
+        'app/start.command',
+        'injector/macos/inject.mjs',
+        'injector/macos/launch.command',
     ],
-    'windows-x64': [
-        'app/start.sh',
-        'app/stop.sh',
+    'windows-x64': _SKIP_UNIX_LAUNCHERS + [
+        'injector/linux/inject.py',
+        'injector/macos/inject.mjs',
+        'injector/macos/launch.command',
+    ],
+    'macos-x64': _SKIP_WIN_LAUNCHERS + [
+        'injector/inject.py',
+        'injector/launch.py',
+        'injector/linux/inject.py',
+    ],
+    'macos-arm64': _SKIP_WIN_LAUNCHERS + [
+        'injector/inject.py',
+        'injector/launch.py',
+        'injector/linux/inject.py',
     ],
 }
 
@@ -49,7 +73,9 @@ SKIP_BY_PLATFORM = {
 EXEC_ALWAYS = {
     'app/start.sh',
     'app/stop.sh',
+    'app/start.command',
     'injector/linux/inject.py',
+    'injector/macos/launch.command',
     'payload/native/build_linux.sh',
 }
 

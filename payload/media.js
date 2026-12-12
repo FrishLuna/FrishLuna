@@ -194,7 +194,10 @@
       try {
         var p = nodeReq('path')
         var dir = typeof __fl_dir === 'string' ? __fl_dir : ''
-        if (p && dir) hm = process.mainModule.require(p.resolve(dir + 'native/frishluna-pkt.node'))
+        /* 与 ops.nativeHookMod 保持一致的平台命名；macOS 没有该模块，catch 后返回 null */
+        var fn = process.platform === 'linux' ? 'frishluna-pkt-linux.node'
+          : (process.platform === 'darwin' ? 'frishluna-pkt-macos.node' : 'frishluna-pkt.node')
+        if (p && dir) hm = process.mainModule.require(p.resolve(dir + 'native/' + fn))
       } catch (e) {}
     }
     if (!hm || typeof hm.takeRsp !== 'function') return null

@@ -1189,21 +1189,26 @@
     '9.9.37-54395-x64': { send: 'C5927F', recv: '24CC2B5', resize: '78F800' },
     /* Linux（wrapper.node 是 3.2.32 内置同一份，RVA 按虚拟地址核对过：send 序言
        push r15/r14/rbx、recv 序言 push rbp）。Linux 版 initHook 只用前两参，
-       resize 走 _Znwm 自分配，第三参留空。 */
+       resize 走 _Znwm 自分配，第三参留空。
+       macOS 暂无条目：本项目的 macOS 走 CDP 注入，没有编译 pkt 模块，也就没有
+       可用的 RVA。缺条目时 ensureNativeHook 直接返回「当前 QQ 版本暂不支持」，
+       二进制 OIDB（私聊传文件、OIDB 裸 Buffer）会退回 JS 转换器那条有损路径。 */
     'linux-3.2.32-52194': { send: '6C45D20', recv: '393D700', resize: '' }
   }
 
   function qqVerKey () {
     if (typeof process === 'undefined') return null
-    /* Linux：Electron 主进程没有 versions/<ver> 目录，版本号在 resources/app/package.json */
-    if (process.platform === 'linux') {
+    /* Linux / macOS：Electron 主进程没有 versions/<ver> 目录，
+       版本号在 <resources>/app/package.json */
+    if (process.platform === 'linux' || process.platform === 'darwin') {
       var fs = nodeReq('fs')
       if (!fs) return null
       var exe = String(process.execPath || '')
       var base = exe.replace(/[\/\\][^\/\\]+$/, '')
+      var pfx = process.platform === 'darwin' ? 'darwin-' : 'linux-'
       try {
         var pj = JSON.parse(fs.readFileSync(base + '/resources/app/package.json', 'utf8'))
-        return pj && pj.version ? 'linux-' + String(pj.version) : null
+        return pj && pj.version ? pfx + String(pj.version) : null
       } catch (e) { return null }
     }
     if (!process.mainModule) return null
@@ -1231,8 +1236,9 @@
     if (!fs || !path || typeof process === 'undefined') return null
     var dir = (typeof __fl_dir === 'string') ? __fl_dir : ''
     if (!dir) return null
-    /* Linux 版模块文件名带 -linux 后缀（同一套 pkt 源码的 Linux 构建） */
-    var fname = process.platform === 'linux' ? 'frishluna-pkt-linux.node' : 'frishluna-pkt.node'
+    /* Linux/Tux 之外都按 Windows 命名找；macOS 没有这个模块，existsSync 会直接返回 null */
+    var fname = process.platform === 'linux' ? 'frishluna-pkt-linux.node'
+      : (process.platform === 'darwin' ? 'frishluna-pkt-macos.node' : 'frishluna-pkt.node')
     var mod = path.resolve(dir, 'native', fname)
     try { if (!fs.existsSync(mod)) return null } catch (e) { return null }
     try {

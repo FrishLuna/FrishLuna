@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7aa2ff.svg" alt="License: MIT"></a>
-  <a href="https://github.com/FrishLuna/FrishLunaQQ/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-a78bfa.svg" alt="Latest release"></a>
+  <a href="https://github.com/FrishLuna/FrishLunaQQ/releases/latest"><img src="https://img.shields.io/badge/release-v1.1.0-a78bfa.svg" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%2F%20Linux-5b8def.svg" alt="Platform: Windows / Linux">
   <img src="https://img.shields.io/badge/node-%E2%89%A5%2022-3c873a.svg" alt="Node">
   <img src="https://img.shields.io/badge/runtime%20deps-0-4fd1a5.svg" alt="Zero runtime dependencies">
@@ -95,6 +95,7 @@ Node 面板    ← 业务与展示：op → kernel.call → {cmd:'op'} → 命�
 |---|---|---|
 | Windows 10 / 11 x64 | `FrishLuna-<版本>-windows-x64.zip` | 主力平台，功能完整 |
 | Linux x86_64 | `FrishLuna-<版本>-linux-x64.zip` | 可运行，**尚未在真实 Linux 版 QQ 上验收**，见 [docs/linux.md](docs/linux.md) |
+| macOS（Intel / Apple Silicon） | `FrishLuna-<版本>-macos-arm64.zip` / `-macos-x64.zip` | 走 CDP 注入，**尚未在真机验收**，见 [docs/macos.md](docs/macos.md) |
 
 ### Windows
 
@@ -133,6 +134,18 @@ LD_PRELOAD=$PWD/payload/libfrishluna-payload.so qq
 对已经在跑的 QQ 也可以事后注入：`python3 injector/linux/inject.py --pid <pid> --lib payload/libfrishluna-payload.so`。
 通道是 unix domain socket，`FL_RUNTIME_DIR` 要与面板一致。细节、systemd 单元与排障见 [docs/linux.md](docs/linux.md)。
 
+### macOS
+
+```bash
+unzip FrishLuna-<版本>-macos-arm64.zip && cd FrishLuna-<版本>-macos-arm64
+chmod +x app/start.command
+./app/start.command          # 或双击
+```
+
+之后在面板点「启动 QQ」即可（面板会带 `--inspect` 起 QQ 再经 CDP 注入）。
+不想开面板时双击 `injector/macos/launch.command`。macOS 没有原生载荷文件，
+Intel 与 Apple Silicon 用同一个包结构；细节与已知限制见 [docs/macos.md](docs/macos.md)。
+
 ### Docker（推荐服务器部署）
 
 一条命令起全套（内置官方 Linux QQ + 虚拟桌面扫码 + 面板 + OneBot），不装 QQ 不装 Node：
@@ -142,7 +155,7 @@ docker run -d --name frishluna --shm-size 1gb \
   --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
   -p 5701:5701 -p 5760:5760 -p 6081:6081 \
   -v frishluna-data:/opt/frishluna/app/data \
-  ghcr.io/FrishLuna/FrishLuna:latest
+  ghcr.io/frishluna/frishlunaqq:latest
 ```
 
 浏览器打开 `http://localhost:6081` 扫码登录 QQ，`http://localhost:5701` 进面板。

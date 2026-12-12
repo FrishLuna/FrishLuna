@@ -77,7 +77,7 @@ function capture (child, tag) {
 function runPython (args, tag) {
   return new Promise((resolve) => {
     const cfg = load()
-    const py = process.env.FRISH_PYTHON || (plat.IS_LINUX ? 'python3' : 'python')
+    const py = process.env.FRISH_PYTHON || (plat.IS_UNIX ? 'python3' : 'python')
     bus.info(tag, `$ ${py} ${args.map((a) => path.basename(a)).join(' ')}`)
     const child = spawn(py, args, {
       cwd: INJECTOR_DIR,
@@ -85,7 +85,7 @@ function runPython (args, tag) {
       env: Object.assign({}, process.env, {
         PYTHONIOENCODING: 'utf-8',
         FL_QQ_EXE: cfg.qqExe,
-        FL_RUNTIME_DIR: plat.IS_LINUX ? plat.runtimeDir() : ''
+        FL_RUNTIME_DIR: plat.IS_UNIX ? plat.runtimeDir() : ''
       })
     })
     let out = ''
@@ -100,9 +100,39 @@ function runPython (args, tag) {
   })
 }
 
+/** 起一个 node 子进程跑注入器（macOS 的 CDP 注入是 JS 写的，不依赖 python） */
+function runNode (args, tag) {
+  return new Promise((resolve) => {
+    bus.info(tag, `$ node ${args.map((a) => path.basename(a)).join(' ')}`)
+    const child = spawn(process.execPath, args, {
+      cwd: INJECTOR_DIR,
+      windowsHide: true,
+      env: Object.assign({}, process.env, { FL_RUNTIME_DIR: plat.runtimeDir() })
+    })
+    let out = ''
+    child.stdout?.on('data', (b) => { out += String(b) })
+    child.stderr?.on('data', (b) => { out += String(b) })
+    capture(child, tag)
+    child.on('error', (e) => {
+      bus.error(tag, '无法启动注入器: ' + e.message)
+      resolve({ code: -1, out })
+    })
+    child.on('close', (code) => resolve({ code: code ?? -1, out }))
+  })
+}
+
 /** 向已存在的进程注入载荷（默认注入 FrishLuna 自己的 payload） */
 export async function inject (pid, tag = 'inject', libPath) {
   if (!pid) return { ok: false, msg: '没有目标 pid' }
+  /* macOS：CDP 注入，先确认 QQ 带 --inspect 端口在听 */
+  if (plat.IS_MAC) {
+    bus.info(tag, '正在通过 CDP 注入 QQ…')
+    const r = await runNode([plat.injectorScript(), '--pid', String(pid), '--dir', path.join(ROOT, 'payload')], tag)
+    const okp = await waitPipes(pid, 20000)
+    if (okp) bus.ok(tag, '连接成功')
+    else bus.error(tag, '连接未成功，详见上方日志')
+    return { ok: okp, pid, code: r.code }
+  }
   const lib = libPath || plat.payloadLib()
   if (!fs.existsSync(lib)) {
     bus.error(tag, '找不到载荷文件: ' + lib + (plat.IS_LINUX ? '（先跑 payload/native/build_linux.sh）' : ''))
@@ -128,6 +158,13 @@ async function launchClient () {
 
   const env = Object.assign({}, process.env)
   let preloaded = false
+  /* macOS 没有原生载荷：带调试端口起 QQ，随后经 CDP 注入 */
+  const macPort = String(process.env.FL_CDP_PORT || 9239)
+  const args = plat.IS_MAC ? ['--inspect=' + macPort] : []
+  if (plat.IS_MAC) {
+    env.FL_CDP_PORT = macPort
+    bus.info('qq', `带调试端口启动（--inspect=${macPort}）`)
+  }
   if (plat.IS_LINUX && !process.env.FL_NO_PRELOAD) {
     const lib = plat.payloadLib()
     if (fs.existsSync(lib)) {
@@ -140,7 +177,7 @@ async function launchClient () {
   }
 
   plat.ensureRuntimeDir()
-  const child = spawn(exe, [], {
+  const child = spawn(exe, args, {
     cwd: path.dirname(exe),
     detached: true,
     stdio: 'ignore',
@@ -173,7 +210,7 @@ async function launchClient () {
     bus.warn('qq', '预加载没连上，改用注入')
   }
 
-  await sleep(plat.IS_LINUX ? 3000 : 7000)   // Windows 上让 QQ 自己登录、建窗口，避免注入过早
+  await sleep(plat.IS_MAC ? 4000 : (plat.IS_LINUX ? 3000 : 7000))   // Windows 上让 QQ 自己登录、建窗口，避免注入过早
   return inject(pid, 'qq')
 }
 
@@ -215,8 +252,8 @@ export async function kill () {
   }
   bus.warn('qq', `结束 QQ 进程树（${pids.length} 个：${pids.join(', ')}）…`)
   for (const pid of pids) {
-    if (plat.IS_LINUX) {
-      /* Linux 没有 taskkill：直接发 SIGTERM，1 秒后没退再 SIGKILL */
+    if (plat.IS_UNIX) {
+      /* unix 没有 taskkill：直接发 SIGTERM，1 秒后没退再 SIGKILL */
       try { process.kill(pid, 'SIGTERM') } catch {}
       await sleep(1000)
       if (isAlive(pid)) { try { process.kill(pid, 'SIGKILL') } catch {} }

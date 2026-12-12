@@ -24,8 +24,8 @@ python3 -V
 ## 2. 解压与首次启动
 
 ```bash
-unzip FrishLuna-1.0.0-linux-x64.zip
-cd FrishLuna-1.0.0-linux-x64
+unzip FrishLuna-1.1.0-linux-x64.zip
+cd FrishLuna-1.1.0-linux-x64
 chmod +x app/start.sh app/stop.sh
 ./app/start.sh
 ```
@@ -50,7 +50,7 @@ After=network.target
 [Service]
 Type=simple
 User=你的用户名
-WorkingDirectory=/opt/FrishLuna-1.0.0-linux-x64
+WorkingDirectory=/opt/FrishLuna-1.1.0-linux-x64
 ExecStart=/usr/bin/node app/server/index.js
 Restart=on-failure
 

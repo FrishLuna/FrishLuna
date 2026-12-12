@@ -7,7 +7,7 @@
 ```bash
 git clone https://github.com/FrishLuna/FrishLunaQQ.git
 cd FrishLuna/docker
-TAG=v1.0.0 ./scripts/build-image.sh      # 从 Release 下载发布包并构建
+TAG=v1.1.0 ./scripts/build-image.sh      # 从 Release 下载发布包并构建
 docker compose up -d
 ```
 
