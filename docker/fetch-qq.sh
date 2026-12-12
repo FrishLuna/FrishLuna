@@ -27,9 +27,11 @@ let s = ""; process.stdin.on("data", c => s += c).on("end", () => {
 [ -n "$deb_url" ] || { echo "配置接口里解析不到 $key.deb" >&2; exit 1; }
 echo "QQ 版本安装包：$deb_url"
 
-# 2) 入口页拿 tgw_l7_route cookie
-cookie="$(curl -fsSL -A "$UA" -c - "$COOKIE_URL" | awk '/tgw_l7_route/ {print $NF; exit}')"
-[ -n "$cookie" ] || { echo "拿不到 tgw_l7_route" >&2; exit 1; }
+# 2) 入口页拿 tgw_l7_route cookie：国内网络才下发，海外（GitHub runner）拿不到。
+#    GetSign 实测不校验该 cookie，所以拿不到不报错，有就带上。
+cookie="$(curl -fsSL -A "$UA" -c - "$COOKIE_URL" | awk '/tgw_l7_route/ {print $NF; exit}')" || true
+cookie_args=()
+[ -n "$cookie" ] && cookie_args=(-b "tgw_l7_route=$cookie")
 
 # 3) GetSign 换带签名直链
 signed_url="$(curl -fsSL -A "$UA" \
@@ -37,7 +39,7 @@ signed_url="$(curl -fsSL -A "$UA" \
   -H "Origin: https://im.qq.com" \
   -H "Referer: https://im.qq.com/index/" \
   -H 'x-oidb: {"uint32_command":"0x9b8e","uint32_service_type":1}' \
-  -b "tgw_l7_route=$cookie" \
+  "${cookie_args[@]}" \
   --data-binary "{\"url\":$(printf '%s' "$deb_url" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.stringify(s)))')}" \
   "$SIGN_URL" | node -e '
 let s = ""; process.stdin.on("data", c => s += c).on("end", () => {
