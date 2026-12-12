@@ -11,3 +11,6 @@
 # shell / python 必须保持 LF：行尾一旦变成 CRLF，shebang 就多一个回车，脚本直接跑不起来
 *.sh text eol=lf
 *.py text eol=lf
+
+# macOS 双击脚本同理：必须是 LF
+*.command text eol=lf
