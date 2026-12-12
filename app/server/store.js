@@ -138,6 +138,16 @@ export function saveMessage (m) {
   } catch { return false }
 }
 
+/** 按内核 msgId 查最近一条落库消息（引用/回复补被引用内容用） */
+export function findMessageByKernelId (kernelId) {
+  if (!load()) return null
+  try {
+    return db.prepare(`SELECT account, message_id AS messageId, kernel_id AS kernelId, chat_type AS chatType, peer,
+      sender_uin AS senderUin, sender_nick AS senderNick, time, text FROM messages WHERE kernel_id = ? ORDER BY id DESC LIMIT 1`)
+      .get(String(kernelId || '')) || null
+  } catch { return null }
+}
+
 /** 历史消息检索：可按账号 / 会话 / 类型 / 关键字 / 时间游标翻页 */
 export function queryMessages ({ account, peer, chatType, q, limit = 50, before = 0 } = {}) {
   if (!load()) return []

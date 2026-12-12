@@ -835,7 +835,23 @@ function deps (ev) {
     /* 注册映射时带上账号：同一内核 msgId 在不同账号下各自独立，不互相覆盖 */
     toOneBotId: (kid, info) => msgid.toOneBotId(kid, Object.assign({ account: sid ? String(sid) : '' }, info || {})),
     toQq: (u) => uidmap.toQq(u),
-    selfId: sid
+    selfId: sid,
+    /* 引用段补内容：OneBot id 查已登记映射，正文/发送者查本地落库 */
+    quotedLookup: (kid) => {
+      const k = String(kid || '')
+      if (!k) return null
+      const obId = msgid.fromKernelId(k, sid ? String(sid) : '')
+      let m = null
+      try { m = store.findMessageByKernelId(k) } catch { m = null }
+      if (!obId && !m) return null
+      return {
+        message_id: obId || null,
+        sender_uin: m ? m.senderUin : '',
+        sender_nick: m ? m.senderNick : '',
+        time: m ? m.time : 0,
+        text: m ? m.text : ''
+      }
+    }
   }
 }
 

@@ -96,7 +96,19 @@ function kernelElementToSegment (el, deps) {
   if (el.arkElement) return { type: 'json', data: { data: el.arkElement.toJson || '' } }
   if (el.replyElement) {
     const r = el.replyElement
-    return { type: 'reply', data: { id: String(r.replayMsgId || r.replyMsgId || r.originMsgId || '') } }
+    const kid = String(r.replayMsgId || r.replyMsgId || r.originMsgId || '')
+    const data = { id: kid }
+    if (r.replayMsgSeq != null && r.replayMsgSeq !== '') data.seq = String(r.replayMsgSeq)
+    /* 被引用消息能查到就把内容一并报出去：id 换成 OneBot message_id（客户端可直接 get_msg），
+       再附 sender/text/time 供直接展示；查不到就保持内核 msgId 原样 */
+    const q = kid && deps && deps.quotedLookup ? deps.quotedLookup(kid) : null
+    if (q) {
+      if (q.message_id) data.id = q.message_id
+      if (q.sender_uin || q.sender_nick) data.sender = { user_id: Number(q.sender_uin) || 0, nickname: String(q.sender_nick || '') }
+      if (q.time) data.time = Math.floor(Number(q.time) / 1000)
+      if (q.text) data.text = String(q.text).slice(0, 300)
+    }
+    return { type: 'reply', data }
   }
   if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '[Markdown]') } }
   // 兜底：报类型名，不静默丢
@@ -115,7 +127,10 @@ export function toMessageEvent (msg, deps) {
   const elements = msg.msgElements || msg.elements || []
   const message = elements.map((el) => kernelElementToSegment(el, deps)).filter(Boolean)
   const raw = message.map((s) => s.type === 'text' ? s.data.text
-    : s.type === 'at' ? `[CQ:at,qq=${s.data.qq}]` : `[${s.type}]`).join('')
+    : s.type === 'at' ? `[CQ:at,qq=${s.data.qq}]`
+    : s.type === 'reply' && s.data.text
+      ? `[回复 ${s.data.sender ? (s.data.sender.nickname || s.data.sender.user_id) + '：' : ''}${s.data.text}]`
+      : `[${s.type}]`).join('')
   const isGroup = Number(msg.chatType) === 2
   /* 入站自带真 QQ 号就直接用，别依赖 uidmap 是否已经学到这条映射 */
   const userQq = Number(msg.senderUin) > 0

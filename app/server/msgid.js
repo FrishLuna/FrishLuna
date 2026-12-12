@@ -105,6 +105,17 @@ export function toOneBotId (kernelMsgId, info) {
   return id
 }
 
+/** 内核 msgId → 已登记的 OneBot id（只查不建；没有返回 null） */
+export function fromKernelId (kernelMsgId, account) {
+  restore()
+  const key = mkey(kernelMsgId, account)
+  const id = rev.get(key)
+  if (id === undefined) return null
+  lruTouch(fwd, id, key)
+  lruTouch(rev, key, id)
+  return id
+}
+
 /**
  * OneBot id → 内核 msgId；不在表内（含重启后且库里也没有）返回 null。
  * @returns {string | null}

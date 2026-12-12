@@ -758,7 +758,24 @@ function elemsToSegments (elements) {
     } else if (e.videoElement) out.push({ type: 'video', data: { file: String(e.videoElement.fileName ?? ''), file_size: num(e.videoElement.fileSize) } })
     else if (e.pttElement) out.push({ type: 'record', data: { file: String(e.pttElement.fileName ?? ''), file_size: num(e.pttElement.fileSize) } })
     else if (e.fileElement) out.push({ type: 'file', data: { file: String(e.fileElement.fileName ?? ''), file_size: num(e.fileElement.fileSize) } })
-    else if (e.replyElement) out.push({ type: 'reply', data: { seq: String(e.replyElement.replayMsgSeq ?? '') } })
+    else if (e.replyElement) {
+      /* 引用段带内容：OneBot id 查映射表，被引用的发送者/正文查本地落库 */
+      const rp = e.replyElement
+      const kid = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || '')
+      const data = { seq: String(rp.replayMsgSeq ?? '') }
+      if (kid) {
+        const obId = msgid.fromKernelId(kid)
+        if (obId) data.id = obId
+        else data.id = kid
+        const q = store.findMessageByKernelId(kid)
+        if (q) {
+          if (q.senderUin || q.senderNick) data.sender = { user_id: Number(q.senderUin) || 0, nickname: String(q.senderNick || '') }
+          if (q.time) data.time = Math.floor(Number(q.time) / 1000)
+          if (q.text) data.text = String(q.text).slice(0, 300)
+        }
+      }
+      out.push({ type: 'reply', data })
+    }
     else if (e.arkElement) out.push({ type: 'json', data: { data: String(e.arkElement.bytesData ?? '') } })
     /* 合并转发：三种落库形态（原生 16 / multiMsg / 结构长消息）都归到 forward 段 */
     else if (e.multiForwardMsgElement || e.multiMsgElement || e.structLongMsgElement) {
