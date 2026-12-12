@@ -151,6 +151,43 @@
     return s.getMsgService()
   }
 
+  /* 多段消息发送回执只有 seq，撤回/引用要的是内核 msgId：
+     发完回读本地库，取时间窗内最新一条未撤回的消息。
+     刚发完库里可能还没写，按 800ms 间隔重试几轮。 */
+  function latestSentId (peer, sinceSec, tries) {
+    var left = tries == null ? 10 : tries
+    return new Promise(function (res) {
+      var m
+      try { m = ms() } catch (e) { return res('') }
+      var qb = {
+        chatType: peer.isGroup ? 2 : 1,
+        peerUid: String(peer.isGroup ? peer.id : peer.peerUid),
+        guildId: ''
+      }
+      var p
+      /* getLatestDbMsgs 不含自己发的消息，回读刚发的那条必然落空；
+         getMsgsIncludeSelf 第四参 true 才把本人算进来 */
+      try { p = m.getMsgsIncludeSelf(qb, '0', 5, true) } catch (e) { return res('') }
+      if (!p || typeof p.then !== 'function') return res('')
+      var to = setTimeout(function () { res('') }, 5000)
+      p.then(function (r) {
+        clearTimeout(to)
+        var arr = r && (r.msgList || r)
+        arr = Array.isArray(arr) ? arr : []
+        for (var i = 0; i < arr.length; i++) {
+          var x = arr[i]
+          if (!x || Number(x.recallTime || 0) > 0) continue
+          if (sinceSec && Number(x.msgTime || 0) < sinceSec) continue
+          return res(String(x.msgId || ''))
+        }
+        if (left <= 1) return res('')
+        setTimeout(function () {
+          latestSentId(peer, sinceSec, left - 1).then(res, function () { res('') })
+        }, 800)
+      }, function () { clearTimeout(to); res('') })
+    })
+  }
+
   function takeRaw () {
     var hm = globalThis.__fl_napi2native
     if (!hm && typeof process !== 'undefined' && process.mainModule) {
@@ -1703,13 +1740,18 @@
         }
         return sendMsgProto(msg)
       }).then(function (r) {
-        return {
-          text: '已发送到 ' + (peer.isGroup ? '群 ' : '') + peer.id + '（' + segs.length + ' 段'
-            + (applyCount ? '，' + applyCount + ' 张图' : '') + '）',
-          seq: r.groupSeq || r.privateSeq,
-          random: r.random,
-          segments: segs.length
-        }
+        /* 时间窗放宽到 120 秒：库内 msgTime 与本地时钟常有偏差 */
+        var since = Math.floor(Date.now() / 1000) - 120
+        return latestSentId(peer, since).then(function (mid) {
+          return {
+            text: '已发送到 ' + (peer.isGroup ? '群 ' : '') + peer.id + '（' + segs.length + ' 段'
+              + (applyCount ? '，' + applyCount + ' 张图' : '') + '）',
+            seq: r.groupSeq || r.privateSeq,
+            random: r.random,
+            segments: segs.length,
+            message_id: mid || ''
+          }
+        })
       })
     })
   }

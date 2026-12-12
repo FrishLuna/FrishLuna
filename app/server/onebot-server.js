@@ -15,6 +15,7 @@ import * as extended from './extended.js'
 import * as collection from './collection.js'
 import * as pushHook from './push-webhook.js'
 import * as groupNotice from './group-notice.js'
+import { normalizeRole } from './protocol/onebot11.js'
 
 export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 11 事件
 
@@ -23,8 +24,11 @@ const HEARTBEAT_MS = 30000
 /* [BIGBODY-1205] 同上：桥用 WS 发图片消息时单帧就是整个 base64，1MB 帧上限会直接断连 */
 const WS_MAX_FRAME = 16 << 20
 const WS_MAX_MESSAGE = 16 << 20
-/** 监听地址：容器/服务器部署时用 FL_ONEBOT_HOST 覆盖为 0.0.0.0 */
-const LISTEN_HOST = process.env.FL_ONEBOT_HOST || '127.0.0.1'
+/** 监听地址：配置项优先，容器/服务器部署时也可用 FL_ONEBOT_HOST 覆盖为 0.0.0.0 */
+const ENV_LISTEN_HOST = process.env.FL_ONEBOT_HOST || '127.0.0.1'
+let bindHost = ENV_LISTEN_HOST
+
+let selfNick = '' // 本号昵称：问过一次就记住，别每次握手都等一次内核查询
 
 let httpSrv = null // 旧版单端口监听（兼容保留，新的走 listeners）
 let httpPort = 0 // 旧版单端口（兼容保留）
@@ -718,12 +722,17 @@ function elemAtSegment (e) {
   const atType = Number(t.atType)
   const atUid = String(t.atUid ?? t.uin ?? '')
   const atNt = String(t.atNtUid ?? t.uid ?? '')
-  const hasAt = atType > 0 || (atUid && atUid !== '0') || (atNt && atNt !== '0')
+  const content = String(t.content || t.displayId || '')
+  /* atType 的取值语义与发送侧约定不一致（库里单人 @ 也会是 2），不能拿它判「全体」 */
+  const isAll = atUid === 'all' || atNt === 'all' || content.indexOf('@全体成员') >= 0
+  const hasAt = isAll || atType > 0 || (atUid && atUid !== '0') || (atNt && atNt !== '0')
   if (!hasAt) return null
-  const display = String(t.content || t.displayId || '').replace(/^@/, '')
-  if (atType === 1 || atUid === 'all' || atNt === 'all') return { type: 'at', data: { qq: 'all', display } }
-  const qq = (atUid && atUid !== '0') ? atUid : String(qqOf(atNt, atUid) || '')
-  return { type: 'at', data: { qq: qq || 'all', uid: atNt || undefined, display: display || undefined } }
+  const display = content.replace(/^@/, '')
+  if (isAll) return { type: 'at', data: { qq: 'all', display } }
+  const atIsQq = /^\d{5,12}$/.test(atUid)
+  const qq = atIsQq ? atUid : String(qqOf(atNt, atUid) || '')
+  if (!qq && !atNt) return null
+  return { type: 'at', data: { qq: qq || atNt, uid: atNt || undefined, display: display || undefined } }
 }
 
 function elemsToSegments (elements) {
@@ -741,7 +750,11 @@ function elemsToSegments (elements) {
     else if (e.faceElement) out.push({ type: 'face', data: { id: String(e.faceElement.faceIndex ?? ''), text: String(e.faceElement.faceText ?? '') } })
     else if (e.picElement) {
       const pic = e.picElement
-      out.push({ type: 'image', data: { file: String(pic.fileName ?? pic.fileUuid ?? ''), url: String(pic.originImageUrl ?? ''), file_size: num(pic.fileSize), width: num(pic.picWidth), height: num(pic.picHeight) } })
+      /* QQ 给的 originImageUrl 常是相对路径（/download?appid=...），
+         外部客户端拿不到；拼上 CDN 域名才成立（rkey 由 get_image 现签） */
+      const rawUrl = String(pic.originImageUrl ?? '')
+      const imgUrl = rawUrl.startsWith('/') ? 'https://multimedia.nt.qq.com.cn' + rawUrl : rawUrl
+      out.push({ type: 'image', data: { file: String(pic.fileName ?? pic.fileUuid ?? ''), url: imgUrl, file_size: num(pic.fileSize), width: num(pic.picWidth), height: num(pic.picHeight) } })
     } else if (e.videoElement) out.push({ type: 'video', data: { file: String(e.videoElement.fileName ?? ''), file_size: num(e.videoElement.fileSize) } })
     else if (e.pttElement) out.push({ type: 'record', data: { file: String(e.pttElement.fileName ?? ''), file_size: num(e.pttElement.fileSize) } })
     else if (e.fileElement) out.push({ type: 'file', data: { file: String(e.fileElement.fileName ?? ''), file_size: num(e.fileElement.fileSize) } })
@@ -752,11 +765,14 @@ function elemsToSegments (elements) {
       const fw = e.multiForwardMsgElement || e.multiMsgElement || e.structLongMsgElement
       out.push({ type: 'forward', data: { id: String(fw.resId || fw.msgId || '') } })
     }
-    else if (e.richMsgElement || e.lightAppElement) out.push({ type: 'text', data: { text: '[聊天记录]' } })
-    /* 只留类型字段、正文在 msgContent 里的形态：按 elementType 兜底（16 原生 / 11 旧版） */
+    /* 只留类型字段、正文在 msgContent 里的形态：按 elementType 兜底（16 原生 / 11 旧版）。
+       必须排在 richMsg 前面：富消息容器常与 elementType 同时在，先判容器会把转发吃掉。 */
     else if (Number(e.elementType) === 16 || Number(e.elementType) === 11) {
       out.push({ type: 'forward', data: { id: String(e.resId ?? e.multiForwardMsgElement?.resId ?? '') } })
     }
+    /* 小程序 / 结构化卡片：不是聊天记录，按 json 段原样交给客户端解析 */
+    else if (e.lightAppElement) out.push({ type: 'json', data: { data: String(e.lightAppElement.bytesData ?? '') } })
+    else if (e.richMsgElement) out.push({ type: 'text', data: { text: '[聊天记录]' } })
     else if (e.grayTipElement) out.push({ type: 'text', data: { text: '[系统提示]' } })
   }
   /* 一条消息明明有元素却一个没识别：如实标注，别让客户端拿到空消息以为发了个寂寞 */
@@ -813,7 +829,7 @@ function shapeRead (action, d, params) {
         join_time: Number(m.joinTime ?? m.join_time ?? 0) || 0,
         last_sent_time: Number(m.lastSentTime ?? m.last_sent_time ?? 0) || 0,
         level: String(m.level ?? ''),
-        role: String(m.role ?? 'member'),
+        role: normalizeRole(m.role) ?? 'member',
         unfriendly: false,
         title: String(m.title ?? ''),
         title_expire_time: 0,
@@ -851,12 +867,10 @@ function shapeRead (action, d, params) {
         sender: {
           user_id: qqOf(m.senderUid, m.senderUin),
           uid: String(m.senderUid ?? ''),
-          /* 原始消息自带名片/昵称，别再写死空串：历史读回显示「?」全是这一处造成的 */
-          nickname: String(m.sendMemberName || m.sendNickName || ''),
+          /* 昵称要昵称，名片单列；顺序写反会让客户端显示成群名片 */
+          nickname: String(m.sendNickName || m.sendMemberName || ''),
           card: String(m.sendMemberName || ''),
-          role: typeof m.role === 'string' && m.role
-            ? m.role
-            : (Number(m.role) === 1 ? 'owner' : Number(m.role) === 2 ? 'admin' : undefined),
+          role: normalizeRole(m.role),
           title: String(m.title || '')
         },
         time: num(m.msgTime),
@@ -887,11 +901,10 @@ function shapeRead (action, d, params) {
           sender: {
             user_id: qqOf(m.uid, m.uin),
             uid: String(m.uid ?? ''),
-            nickname: String(m.sendMemberName || m.sendNickName || ''),
+            /* 昵称要昵称，名片单列：库里两者都在，混用会让客户端显示成群名片 */
+            nickname: String(m.sendNickName || m.sendMemberName || ''),
             card: String(m.sendMemberName || ''),
-            role: typeof m.role === 'string' && m.role
-              ? m.role
-              : (Number(m.role) === 1 ? 'owner' : Number(m.role) === 2 ? 'admin' : undefined),
+            role: normalizeRole(m.role),
             title: String(m.title || '')
           },
           time: num(m.time),
@@ -1065,8 +1078,9 @@ async function handleActionInner (action, params, echo) {
     const want = params && params.self_id
     const targeted = want !== undefined && want !== null && String(want) !== ''
     let uin = targeted ? kernel.getSelfIdFor(want) : kernel.getSelfId()
-    let nick = 'FrishLuna'
-    if (!uin) {
+    /* 昵称必须真去问：以前只在 uin 为空时才查，导致恒回退到默认串，客户端里一直显示错的机器人名 */
+    let nick = targeted ? '' : selfNick
+    if (!uin || !nick) {
       const r = targeted ? await kernel.callOn(want, 'get_login_info', {}, 8000)
         : await kernel.call('get_login_info', {}, 8000)
       if (r.ok) {
@@ -1077,11 +1091,14 @@ async function handleActionInner (action, params, echo) {
           uin = num(u)
           if (!targeted) kernel.setSelfId(uin)
         }
-        if (j && j.nick) nick = String(j.nick)
+        if (j && j.nick) {
+          nick = String(j.nick)
+          if (!targeted) selfNick = nick
+        }
       }
     }
     if (!uin) return base('failed', 1404, null, '尚未获取到当前登录账号信息（QQ 刚登录完成），请稍后重试')
-    return base('ok', 0, { user_id: uin, nickname: nick })
+    return base('ok', 0, { user_id: uin, nickname: nick || 'FrishLuna' })
   }
   if (action === 'get_status') {
     return base('ok', 0, { online: st.online, good: st.online, app_name: 'FrishLuna', app_version: '1.0', protocol_version: 'v11' })
@@ -2745,11 +2762,12 @@ function netIsEmpty (net) {
 }
 
 function currentNet () {
-  return { token, httpServers: netHttpServers, wsServers: netWsServers, wsClients: netWsClients, httpClients: netHttpClients }
+  return { token, bindHost, httpServers: netHttpServers, wsServers: netWsServers, wsClients: netWsClients, httpClients: netHttpClients }
 }
 
 function applyNet (net) {
   token = net.token
+  bindHost = String((net && net.bindHost) || ENV_LISTEN_HOST)
   netHttpServers = net.httpServers
   netWsServers = net.wsServers
   netWsClients = net.wsClients
@@ -2762,7 +2780,7 @@ function applyNet (net) {
   postTargets = netHttpClients.filter((e) => e.enable !== false)
 }
 
-/* 按当前矩阵重建监听（HTTP 服务 + 正向 WS，绑定 LISTEN_HOST） */
+/* 按当前矩阵重建监听（HTTP 服务 + 正向 WS，绑定 bindHost） */
 function rebuildListeners () {
   /* 先撤销已升级的正向 WS：server.close() 不会关闭升级后的 socket，
      不主动销毁的话，改了令牌或删了监听条目，旧客户端仍能继续调用 API */
@@ -2788,10 +2806,10 @@ function rebuildListeners () {
       finish(false, msg)
     })
     srv.once('listening', () => {
-      bus.ok('onebot', entry.name + ' 已开启 ' + (kind === 'wsServer' ? 'ws' : 'http') + '://' + LISTEN_HOST + ':' + entry.port + (entry.token ? '（有令牌）' : '（未设令牌，仅本机）'))
+      bus.ok('onebot', entry.name + ' 已开启 ' + (kind === 'wsServer' ? 'ws' : 'http') + '://' + bindHost + ':' + entry.port + (entry.token || token ? '（有令牌）' : '（未设令牌，任何能连到该端口的人都能调用）'))
       finish(true)
     })
-    try { srv.listen(entry.port, LISTEN_HOST) } catch (e) { finish(false, String((e && e.code) || e)) }
+    try { srv.listen(entry.port, bindHost) } catch (e) { finish(false, String((e && e.code) || e)) }
     listeners.push({ kind, entry, srv })
   })
   const jobs = []
@@ -2876,8 +2894,8 @@ export async function start (opts = {}) {
   const hasNetShape = !!(opts.network && typeof opts.network === 'object' &&
     ['httpServers', 'wsServers', 'wsClients', 'httpClients'].some((k) => k in opts.network))
   const net = (hasNetShape || (opts.network && !netIsEmpty(opts.network)))
-    ? { ...normalizeNetwork(opts.network || {}), token: String(opts.token || '') }
-    : legacyToNetwork(opts)
+    ? { ...normalizeNetwork(opts.network || {}), token: String(opts.token || ''), bindHost: String(opts.bindHost || ENV_LISTEN_HOST) }
+    : { ...legacyToNetwork(opts), bindHost: String(opts.bindHost || ENV_LISTEN_HOST) }
   applyNet(net)
   running = true
   const listenResults = (await rebuildListeners()) || []
@@ -2931,8 +2949,8 @@ export function stop () {
 export async function applyConfig (opts = {}) {
   if (!running) return { ok: false }
   const net = opts.network
-    ? { ...normalizeNetwork(opts.network), token: String(opts.token || '') }
-    : legacyToNetwork(opts)
+    ? { ...normalizeNetwork(opts.network), token: String(opts.token || ''), bindHost: String(opts.bindHost || ENV_LISTEN_HOST) }
+    : { ...legacyToNetwork(opts), bindHost: String(opts.bindHost || ENV_LISTEN_HOST) }
   if (JSON.stringify(net) === JSON.stringify(currentNet())) return { ok: true, changed: false }
   applyNet(net)
   const listenResults = (await rebuildListeners()) || []
@@ -2953,6 +2971,7 @@ export function status () {
     httpPort,
     wsClients: wsClients.size,
     network: {
+      bindHost,
       httpServers: netHttpServers.map((e) => ({ name: e.name, port: e.port, enabled: e.enable !== false, hasToken: !!(e.token || token) })),
       wsServers: netWsServers.map((e) => ({ name: e.name, port: e.port, enabled: e.enable !== false, hasToken: !!(e.token || token) })),
       wsClients: netWsClients.map((e) => ({ name: e.name, url: maskTok(e.url), enabled: e.enable !== false, connected: revConnected(e.url) })),

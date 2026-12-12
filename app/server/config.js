@@ -33,6 +33,11 @@ export const DEFAULTS = {
   obServerReverse: [],
   obServerPost: [],
   /**
+   * OneBot 监听地址。默认只听本机；AstrBot 跑在 Docker/另一台机器上时
+   * 必须改成 0.0.0.0 或对应网卡地址，否则连不上。配合令牌使用。
+   */
+  obBindHost: '127.0.0.1',
+  /**
    * 多实例固定账号：进程 HOME → QQ 号。
    * payload 刚登录时翻不到历史，get_login_info 会失败，两个号就会串 self_id
    * （查 A 返回 B）。这里配上之后按 /proc/<pid>/environ 的 HOME 直接认主。

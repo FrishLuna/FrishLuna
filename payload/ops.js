@@ -834,6 +834,19 @@
             msgRandom: String(m.msgRandom || ''),
             uid: String(m.senderUid || ''),
             uin: String(m.senderUin || ''),
+            /* 名片/昵称/角色：库里明明有，不透传的话历史读回全是无名氏 */
+            nick: String(m.sendNickName || m.sendMemberName || ''),
+            card: String(m.sendMemberName || ''),
+            role: (function () {
+              var hit = null
+              try { hit = OPS.memberRoleOf({ id: peer, uid: String(m.senderUid || ''), uin: String(m.senderUin || '') }) } catch (e) {}
+              return String((hit && hit.role) || m.memberRole || '')
+            })(),
+            title: (function () {
+              var hit = null
+              try { hit = OPS.memberRoleOf({ id: peer, uid: String(m.senderUid || ''), uin: String(m.senderUin || '') }) } catch (e) {}
+              return String((hit && hit.title) || m.memberTitle || '')
+            })(),
             time: Number(m.msgTime || 0),
             recallTime: Number(m.recallTime || 0),
             /* 闪照签名位：MsgRecord.subMsgType & 8192（TCQT 防闪照逆向，8192=闪照 2=图片基底，C2C 专属） */
@@ -2170,14 +2183,73 @@
   var selfInfoCache = null
 
   OPS.selfInfo = function () {
-    if (selfInfoCache) return Promise.resolve(selfInfoCache)
+    if (selfInfoCache) {
+      /* 首次可能拿到「号对、昵称空」的半成品；缓存里没有昵称就再补一次，
+         否则一条空值会把后续所有调用钉死，客户端永远显示默认名 */
+      if (!selfInfoCache.nick) {
+        var again = selfFromLocal(selfInfoCache.uin, selfInfoCache.uid)
+        if (again && again.nick) {
+          selfInfoCache.nick = again.nick
+          if (!selfInfoCache.uid && again.uid) selfInfoCache.uid = again.uid
+          globalThis.__fl_self = selfInfoCache
+        }
+      }
+      return Promise.resolve(selfInfoCache)
+    }
     /* 缺成员 uid 就补一次号换 uid：长消息/富消息上传全靠它。
        回填放后台 —— 首次号换 uid 要逐个服务试探，阻塞会把 probe 和发送一起拖住 */
     return localSafe().then(function (d) {
+      if (d && !d.nick) {
+        var q = selfFromLocal(d.uin, d.uid)
+        if (q && q.nick) d.nick = q.nick
+        if (!d.uid && q && q.uid) d.uid = q.uid
+      }
       selfInfoCache = d
       if (!d.uid && d.uin) selfUidFill(d.uin, d.nick).catch(function () {})
       return d
     })
+
+    /* 纯同步本地查询：本号档案散落在三处缓存，任一处命中即可，都不命中返回 null。
+       只认 uin 或 uid 严格相等，别把别人的昵称按到自己头上。 */
+    function selfFromLocal (forceUin, forceUid) {
+      var known = globalThis.__fl_self || null
+      if (!forceUin && !forceUid && known && known.uin && known.nick && known.uid) return known
+      var uin = String(forceUin || (known && known.uin) || '')
+      var uid = String(forceUid || (known && known.uid) || '')
+      var i, j, m
+      var bag = globalThis.__fl_member_list || {}
+      var codes = Object.keys(bag)
+      for (i = 0; i < codes.length; i++) {
+        var arr = null
+        try { arr = typeof bag[codes[i]].json === 'string' ? JSON.parse(bag[codes[i]].json) : bag[codes[i]].json } catch (e) { continue }
+        if (!Array.isArray(arr)) continue
+        for (j = 0; j < arr.length; j++) {
+          m = arr[j]
+          if ((uin && String(m.uin) === uin) || (uid && String(m.uid) === uid)) {
+            return { uin: uin || String(m.uin || ''), uid: uid || String(m.uid || ''), nick: String(m.nick || m.nickname || ''), fromGroup: String(codes[i]) }
+          }
+        }
+      }
+      var mc = globalThis.__fl_member_cache && globalThis.__fl_member_cache.byGroup
+      if (mc) {
+        var gs = Object.keys(mc)
+        for (i = 0; i < gs.length; i++) {
+          var rows = mc[gs[i]] || {}
+          var ks = Object.keys(rows)
+          for (j = 0; j < ks.length; j++) {
+            var r = rows[ks[j]]
+            if ((uid && ks[j] === uid) || (uin && String(r.uin) === uin)) {
+              return { uin: uin || String(r.uin || ''), uid: uid || ks[j], nick: String(r.nick || r.card || ''), fromGroup: String(gs[i]) }
+            }
+          }
+        }
+      }
+      if (uid) {
+        var pb = globalThis.__fl_profile && globalThis.__fl_profile[uid]
+        if (pb && pb.nick) return { uin: uin, uid: uid, nick: String(pb.nick), fromGroup: '' }
+      }
+      return null
+    }
 
     function selfUidFill (uin, nick) {
       var run
