@@ -1,5 +1,7 @@
 /* 群公告：走网页接口 web.qun.qq.com（读列表 / 删一条）。
-   登录态复用 qzone 那套（ptlogin2 + p_skey 兜底），bkn 按网页口径 djb2(5381)。
+   登录态复用 qzone 那套（ptlogin2 跳 qun 域 + OIDB 按域补 p_skey），bkn 按网页口径 djb2(5381)。
+   权限：普通成员即可读（实测 8 个成员群都能拿到 feeds，不只 inst）；不在群里回 ec=13。
+   响应里的 role 是网页口径（1=成员、2=群主），与内核 0xFE7_3 的 1=群主、2=管理员不是一套，别混用。
    发送公告不在这里：走内核 OIDB（kernel 的 send_group_notice）。 */
 
 import http from 'node:http'
@@ -40,15 +42,16 @@ function postForm (url, form, cookie) {
   })
 }
 
-/** 群官网要 qun.qq.com 域的网页登录态：让 ptlogin2 跳到 qun 域，拿该域的 skey/p_skey，
-    bkn 用 p_skey 算。OIDB 取的 pskey 网页端不认（回 bkn error），所以不用它。 */
+/** 群官网要 qun.qq.com 域的网页登录态（实测校验点，改一处就废）：
+ *  - cookie 必须同时有 skey 与 p_skey，缺 p_skey 回 ec=1 no login（qun 域的 p_skey 被 p_skey_forbid，只能 OIDB 0x102A_0 补）；
+ *  - body 的 bkn 只能由 skey 算，用 p_skey 算回 ec=4 bkn error；URL 上的 bkn 服务端不校验；
+ *  - uin / p_uin 不能空也不能缺，否则回 ec=2「skey type @ not allowed」而不是 no login。 */
 async function auth () {
   const { jar, uin } = await qzoneAuth('https://qun.qq.com/')
   const skey = String(jar.skey || '')
-  const pskey = String(jar.p_skey || skey)
+  const pskey = String(jar.p_skey || '')
   lastDbg = 'uin=' + (jar.uin || '') + ' skeylen=' + skey.length + ' pskeylen=' + pskey.length
-  if (!skey && !pskey) throw new Error('群公告需要登录态：qun.qq.com 的 skey/p_skey 没拿到｜' + lastDbg)
-  /* 网页端口径：body 用 skey 的 bkn，url 用 p_skey 的 bkn */
+  if (!skey || !pskey) throw new Error('群公告需要登录态：qun.qq.com 的 skey/p_skey 没拿全｜' + lastDbg)
   const bodyBkn = bknOf({ skey })
   const urlBkn = bknOf({ skey: pskey })
   const acct = String(uin || kernel.getSelfId() || '')
@@ -104,7 +107,7 @@ function mapFeed (feed, sendToNewMembers) {
     read_num: num(feed && feed.read_num),
     type: num(feed && feed.type),
     pinned: num(feed && feed.pinned),
-    send_to_new_members: !!(sendToNewMembers || num(feed && feed.type) === 1)
+    send_to_new_members: !!(sendToNewMembers || num(feed && feed.type) === 20 || num(feed && feed.type) === 1)
   }
 }
 
@@ -115,7 +118,24 @@ function collect (collection) {
   return []
 }
 
-/** 读群公告列表。返回 OneBot 口径 { notices: [...] } */
+/* 服务端业务码的含义（逐个实测）：1=登录态无效；2=cookie 里 uin/p_uin 空或 skey 类型不符；
+   4=body 的 bkn 用错了 key；13=当前账号不在该群。 */
+const EC_HINT = {
+  1: '登录态无效（qun.qq.com 的 skey/p_skey 缺失或过期）',
+  2: '登录态格式异常（cookie 里 uin/p_uin 不能为空）',
+  4: 'bkn 校验失败（body 的 bkn 必须由 skey 计算）',
+  13: '当前账号不在该群'
+}
+
+function noticeError (where, j) {
+  const ec = num(j && j.ec)
+  const hint = EC_HINT[ec] ? '｜' + EC_HINT[ec] : ''
+  return new Error(where + '失败：ec=' + (j && j.ec) + (j && j.em ? ' / ' + j.em : '') + hint + '｜' + lastDbg)
+}
+
+/** 读群公告列表。返回 OneBot 口径 { notices: [...] }
+ *  分页：start 默认 -1（首页）；翻页传上一页返回的 next_index（负值，含边界条目，需按 notice_id 去重）。
+ *  inst（新成员公告）每页都会重复下发，这里统一按 notice_id 合并。 */
 export async function list ({ group_id: groupId, start = -1, count = 20 } = {}) {
   const gid = String(groupId || '').trim()
   if (!gid) throw new Error('缺 group_id')
@@ -125,9 +145,7 @@ export async function list ({ group_id: groupId, start = -1, count = 20 } = {}) 
   }).toString()
   const r = await postForm('https://web.qun.qq.com/cgi-bin/announce/list_announce?bkn=' + a.urlBkn, form, a.cookie)
   const j = parseJson(r.text)
-  if (j.ec !== undefined && num(j.ec) !== 0) {
-    throw new Error('读群公告失败：ec=' + j.ec + (j.em ? ' / ' + j.em : '') + '｜' + lastDbg)
-  }
+  if (j.ec !== undefined && num(j.ec) !== 0) throw noticeError('读群公告', j)
   const notices = []
   const seen = new Map()
   const append = (col, inst) => {
@@ -154,8 +172,6 @@ export async function remove ({ group_id: groupId, notice_id: noticeId } = {}) {
   const form = new URLSearchParams({ bkn: a.bodyBkn, fid, qid: gid }).toString()
   const r = await postForm('https://web.qun.qq.com/cgi-bin/announce/del_feed?bkn=' + a.urlBkn, form, a.cookie)
   const j = parseJson(r.text)
-  if (j.ec !== undefined && num(j.ec) !== 0) {
-    throw new Error('删群公告失败：ec=' + j.ec + (j.em ? ' / ' + j.em : '') + '｜' + lastDbg)
-  }
+  if (j.ec !== undefined && num(j.ec) !== 0) throw noticeError('删群公告', j)
   return { group_id: gid, notice_id: fid, ok: true }
 }
