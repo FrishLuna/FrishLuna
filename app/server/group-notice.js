@@ -1,7 +1,8 @@
 /* 群公告：走网页接口 web.qun.qq.com（读列表 / 删一条）。
    登录态复用 qzone 那套（ptlogin2 跳 qun 域 + OIDB 按域补 p_skey），bkn 按网页口径 djb2(5381)。
    权限：普通成员即可读（实测 8 个成员群都能拿到 feeds，不只 inst）；不在群里回 ec=13。
-   响应里的 role 是网页口径（1=成员、2=群主），与内核 0xFE7_3 的 1=群主、2=管理员不是一套，别混用。
+   响应里的 role 是网页口径（1=成员、2=群主、3=管理员），与内核 0xFE7_3 的 1=群主、2=管理员不是一套，别混用。
+   read_only 实测在成员与管理员身份下都为 0，不是权限位。
    发送公告不在这里：走内核 OIDB（kernel 的 send_group_notice）。 */
 
 import http from 'node:http'

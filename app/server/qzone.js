@@ -107,9 +107,17 @@ export async function qzoneAuth (u1Override) {
   ])
   const jar = await jumpCookies('https://ssl.ptlogin2.qq.com/jump?' + jump)
   if (!jar.p_skey) {
-    /* ptlogin2 对部分域直接 p_skey_forbid（qun.qq.com 就是），OIDB 0x102A_0 按域兜底 */
-    const pk = await kernelJson('get_pskey', { domains: [host] })
-    const items = pk.items || []
+    /* ptlogin2 对部分域直接 p_skey_forbid（qun.qq.com 就是），OIDB 0x102A_0 按域兜底。
+       0x102A_0 的回执偶发解析不全（报「protobuf 字段截断」），失败重试一次即可，别让公告整条链路挂掉 */
+    let items = []
+    for (let i = 0; i < 2 && !items.length; i++) {
+      try {
+        const pk = await kernelJson('get_pskey', { domains: [host] })
+        items = pk.items || []
+      } catch (e) {
+        if (i === 1) throw e
+      }
+    }
     const hit = items.find((it) => it.domain === host && it.pskey) || items.find((it) => it.pskey)
     if (hit) jar.p_skey = hit.pskey
   }
