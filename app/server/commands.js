@@ -1,6 +1,6 @@
 import { load } from './config.js'
 
-export const VERSION = '0.1.1'
+export const VERSION = '1.0.0'
 
 function fmtUptime (sec) {
   const d = Math.floor(sec / 86400)
