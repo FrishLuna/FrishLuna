@@ -1267,7 +1267,8 @@
       if (v === '' || v == null) continue
       if (p.kind === 'kind') { parts.push(v === 'group' ? '群聊' : '好友'); continue }
       if (p.kind === 'textarea') { parts.push('内容 ' + String(v).length + ' 字'); continue }
-      if (p.kind === 'json') { parts.push('参数 ' + String(v).length + ' 字节'); continue }
+      /* 解析后的 JSON 是对象，String(v) 只会得到 "[object Object]"，长度恒为 15 */
+      if (p.kind === 'json') { parts.push('参数 ' + JSON.stringify(v).length + ' 字节'); continue }
       if (p.kind === 'onoff') { parts.push(p.label + (v === true || v === 'true' ? ' 开' : ' 关')); continue }
       const s = String(v)
       parts.push(s.length > 26 ? s.slice(0, 26) + '…' : s)
@@ -1293,11 +1294,16 @@
       else if (p.kind === 'num') v = el ? (Number(el.value) || 0) : (Number(p.def) || 0)
       else v = el ? el.value.trim() : String(p.def == null ? '' : p.def)
       if (p.kind === 'json') {
-        try { v = JSON.parse(v) } catch (e) {
-          const t = p.label + ' 不是合法 JSON：' + e.message
-          if (msgEl) { msgEl.textContent = t; msgEl.className = 'hint err' }
-          toast(t, 'error')
-          return
+        /* 空着就直接当没填：JSON.parse('') 会抛「Unexpected end of JSON input」，
+           可空的 params 反而报错，看着像必填校验抽风 */
+        if (!String(v).trim()) v = ''
+        else {
+          try { v = JSON.parse(v) } catch (e) {
+            const t = p.label + ' 不是合法 JSON：' + e.message
+            if (msgEl) { msgEl.textContent = t; msgEl.className = 'hint err' }
+            toast(t, 'error')
+            return
+          }
         }
       }
       if (p.req && !v) {
@@ -1560,6 +1566,31 @@
 
   const EV = { type: '', q: '', items: [] }
 
+  /* sysmsg 的 tree["1"] 是 protobuf 原文按 latin1 转出来的串，截一段贴出来就是
+     「1=D4\ufffd800」这种方块加乱码；真正的信息在 tree["2"]（模板号 / 群号 / 时间）
+     和 tree["3"]（模板正文）里。这里只从后两枝里捞可读文本。 */
+  const CTRL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u00ff\ufffd]/g
+
+  function sysTextOf (node, depth) {
+    if (node == null || depth > 4) return ''
+    if (typeof node === 'string') {
+      /* \u0080-\u00ff 是 protobuf 原文按 latin1 误解出来的高位字节，中文不会落在这段，
+         一并当噪声剔掉；剔完还得看剩下的是不是正常词语 */
+      const s = node.replace(CTRL_RE, ' ').replace(/\s+/g, ' ').trim()
+      if (/^u_[\w-]+$/.test(s)) return ''
+      /* [fixed32] / [varint] 这类是解码器对未知类型的占位，不是内容 */
+      if (/^\[[a-z0-9]+\]$/i.test(s)) return ''
+      if (!/[\u4e00-\u9fa5]/.test(s) && !/[A-Za-z]{2,}/.test(s)) return ''
+      return s.length >= 2 ? s : ''
+    }
+    if (typeof node === 'number') return ''
+    if (Array.isArray(node)) return node.map((x) => sysTextOf(x, depth + 1)).filter(Boolean).join(' ')
+    if (typeof node === 'object') {
+      return Object.keys(node).map((k) => sysTextOf(node[k], depth + 1)).filter(Boolean).join(' ')
+    }
+    return ''
+  }
+
   function evSummary (row) {
     let p = null
     try { p = JSON.parse(row.payload || '{}') } catch { p = null }
@@ -1582,8 +1613,17 @@
     }
     if (p.evt === 'msg' || p.chat) return (p.nick ? p.nick + '：' : '') + String(p.text || '')
     if (p.tree) {
-      const keys = Object.keys(p.tree).slice(0, 6).map((k) => k + '=' + (typeof p.tree[k] === 'object' ? '{…}' : String(p.tree[k]).slice(0, 14)))
-      return '系统消息 ' + (p.bytes || 0) + 'B · ' + keys.join(' ')
+      const t = p.tree || {}
+      const meta = (t['2'] && typeof t['2'] === 'object') ? t['2'] : {}
+      const bits = ['系统消息']
+      if (meta['1'] != null) bits.push('模板 ' + meta['1'])
+      const txt = sysTextOf(t['3'], 0)
+      if (txt) bits.push(txt.slice(0, 60))
+      /* field 5 在多数模板里是群号，但也可能是 19 位的内部 id，只认像群号的 */
+      else if (meta['5'] != null && /^\d{5,12}$/.test(String(meta['5']))) bits.push('群 ' + meta['5'])
+      /* 正文和模板号都捞不到时至少给出报文大小，别退回原始字段 */
+      if (bits.length === 1) bits.push((p.bytes || 0) + 'B')
+      return bits.join(' · ')
     }
     if (p.kind) return p.kind + (p.group ? ' · 群 ' + p.group : '')
     return JSON.stringify(p).slice(0, 120)

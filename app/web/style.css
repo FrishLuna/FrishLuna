@@ -198,16 +198,25 @@ svg {
   flex: none;
 }
 
+/* 标题不参与压缩：窗口一窄，chips 会把 .titles 挤到「控制台」三个字各占一行 */
+.titles {
+  flex: none;
+  min-width: 0;
+}
 .titles h1 {
   margin: 0;
   font-size: 18px;
   font-weight: 620;
   letter-spacing: -.01em;
+  white-space: nowrap;
 }
 .titles p {
   margin: 1px 0 0;
   font-size: 12px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chips {
@@ -216,6 +225,7 @@ svg {
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  min-width: 0;
 }
 
 .chip {
@@ -784,8 +794,14 @@ select option {
 }
 .form-grid label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
 .form-grid label.wide { grid-column: 1 / -1; }
+/* 按 type 逐个列：password / search 漏掉就会退回浏览器原生样式，
+   「统一令牌」那种灰底虚线框和旁边输入框完全不像一套 */
 .form-grid input[type="text"],
+.form-grid input[type="password"],
 .form-grid input[type="number"],
+.form-grid input[type="search"],
+.form-grid input[type="email"],
+.form-grid input[type="url"],
 .form-grid select {
   font-family: inherit;
   font-size: 12.5px;
@@ -1522,7 +1538,9 @@ body.no-anim *::after {
 }
 .ob-entry-grid label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ob-entry-grid label span { font-size: 11px; color: var(--muted); }
-.ob-entry-grid input {
+/* 卡片抬头那行也有个 input（连接名），只写 .ob-entry-grid 会漏掉它，
+   退成浏览器原生方框，和下面的深色输入框完全不像一套 */
+.ob-entry input:not([type="checkbox"]) {
   font-family: inherit;
   font-size: 12.5px;
   padding: 6px 9px;
@@ -1533,7 +1551,7 @@ body.no-anim *::after {
   outline: none;
   min-width: 0;
 }
-.ob-entry-grid input:focus { border-color: var(--accent-line); }
+.ob-entry input:not([type="checkbox"]):focus { border-color: var(--accent-line); }
 @media (max-width: 720px) { .ob-entry-grid { grid-template-columns: 1fr; } }
 
 body::before,

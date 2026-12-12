@@ -459,12 +459,16 @@ function onWatchEvent (ev) {
   if (kind === 'sysmsg') {
     const tree = (ev && ev.tree) || {}
     try { store.saveEvent(String(kernel.getSelfId() || ''), 'sysmsg', { bytes: ev.bytes, tree }) } catch {}
-    /* 只打一层摘要：完整树在 /api/events 里查，不往日志里灌 */
-    const brief = Object.keys(tree).slice(0, 8).map((k) => {
-      const v = tree[k]
-      return k + ':' + (typeof v === 'object' ? '{…}' : String(v).slice(0, 24))
-    }).join(' ')
-    bus.debug('watch', `系统消息 ${ev.bytes}B${ev.cut ? '(截断)' : ''} → ${brief}`)
+    /* 只打一层摘要：完整树在 /api/events 里查，不往日志里灌。
+       tree["1"] 是 protobuf 原文按 latin1 转出来的串，直接贴进日志就是乱码方块，
+       只挑对象分支（模板号/正文）。 */
+    const brief = Object.keys(tree)
+      .filter((k) => k !== '1' && tree[k] && typeof tree[k] === 'object' && Object.keys(tree[k]).length)
+      .slice(0, 6)
+      .map((k) => k + ':{…}')
+      .join(' ')
+    const tpl = tree['2'] && typeof tree['2'] === 'object' ? tree['2']['1'] : null
+    bus.debug('watch', `系统消息 ${ev.bytes}B${ev.cut ? '(截断)' : ''}${tpl != null ? ' 模板 ' + tpl : ''}${brief ? ' → ' + brief : ''}`)
     if (ev.err) bus.warn('watch', '系统消息解码失败: ' + ev.err)
     return
   }

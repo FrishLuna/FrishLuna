@@ -1085,7 +1085,25 @@ export async function onebotCall ({ action, params } = {}) {
   if (typeof p === 'string') {
     try { p = p.trim() ? JSON.parse(p) : {} } catch (e) { return { ok: false, msg: 'params 不是合法 JSON：' + String(e.message || e) } }
   }
-  return mod.handleAction(a, p && typeof p === 'object' ? p : {}, undefined)
+  const r = await mod.handleAction(a, p && typeof p === 'object' ? p : {}, undefined)
+  /* handleAction 给的是 OneBot 口径（status/retcode/data/message），没有 ok 字段；
+     直接透出去面板侧 !!r.ok 恒为 false，明明拿到数据也显示「失败」。这里归一口径。 */
+  const ok = !!r && (r.status === 'ok' || r.status === 'async' || r.retcode === 0)
+  let msg = ''
+  if (ok) msg = 'OneBot ' + a + ' 完成'
+  else if (r) msg = String(r.message || r.wording || ('retcode ' + (r.retcode == null ? -1 : r.retcode)))
+  else msg = '没有返回'
+  const data = r && r.data
+  return {
+    ok,
+    msg,
+    /* data 是数组时同时挂到 list 上，实验台才会按「一行一个」列出来 */
+    list: Array.isArray(data) ? data : undefined,
+    data,
+    retcode: r && r.retcode,
+    status: r && r.status,
+    echo: r && r.echo
+  }
 }
 
 export async function run (op, args = {}, ctx = {}) {
